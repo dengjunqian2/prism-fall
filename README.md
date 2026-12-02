@@ -1,3 +1,7 @@
+[![make.fun](https://make.fun/badge/best-arcade-game-20261201-2000.svg)](https://make.fun/bounty/best-arcade-game-20261201-2000)
+[![rank](https://make.fun/badge/best-arcade-game-20261201-2000/dengjunqian2/prism-fall/rank.svg)](https://make.fun/bounty/best-arcade-game-20261201-2000)
+[![reward](https://make.fun/badge/best-arcade-game-20261201-2000/dengjunqian2/prism-fall/reward.svg)](https://make.fun/bounty/best-arcade-game-20261201-2000)
+
 # Prism Fall
 
 A colour-matching arcade catcher. You are a glowing prism sliding along
