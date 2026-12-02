@@ -1,49 +1,34 @@
-// A tiny static file server for play-testing Prism Fall on port 8081.
-// Serves game/ only; no directory listings, no outside paths.
+// A tiny static file server for play-testing on port 8081.
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
-import { extname, join, normalize, resolve, sep } from 'node:path';
+import { readFileSync, existsSync, statSync } from 'node:fs';
+import { join, extname, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = resolve(join(fileURLToPath(new URL('.', import.meta.url)), 'game'));
-const PORT = 8081;
-
-const TYPES = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.png': 'image/png',
+const root = dirname(fileURLToPath(import.meta.url));
+const types = {
+  '.html': 'text/html',
+  '.js': 'text/javascript',
+  '.mjs': 'text/javascript',
+  '.css': 'text/css',
+  '.json': 'application/json',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.ts': 'text/plain',
 };
 
-const server = createServer(async (req, res) => {
-  try {
-    const url = new URL(req.url || '/', 'http://localhost');
-    let path = decodeURIComponent(url.pathname);
-    if (path === '/favicon.ico') {
-      res.writeHead(204);
-      res.end();
-      return;
-    }
-    if (path === '/') path = '/index.html';
-    const file = resolve(join(root, normalize(path).replace(/^(\.\.[/\\])+/, '')));
-    if (!file.startsWith(root + sep) && file !== root) {
-      res.writeHead(403);
-      res.end('forbidden');
-      return;
-    }
-    const data = await readFile(file);
-    res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream' });
-    res.end(data);
-  } catch {
+const server = createServer((req, res) => {
+  const url = decodeURIComponent((req.url || '/').split('?')[0]);
+  const path = join(root, url === '/' ? 'game/index.html' : url);
+  if (!path.startsWith(root) || !existsSync(path) || !statSync(path).isFile()) {
     res.writeHead(404);
     res.end('not found');
+    return;
   }
+  res.writeHead(200, { 'Content-Type': types[extname(path)] || 'application/octet-stream' });
+  res.end(readFileSync(path));
 });
 
-server.listen(PORT, () => {
-  console.log(`Prism Fall at http://localhost:${PORT}/`);
+server.listen(Number(process.env.PORT || 8081), () => {
+  console.log(`serving at http://localhost:${process.env.PORT || 8081}/game/index.html`);
 });

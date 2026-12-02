@@ -1,51 +1,32 @@
-[![make.fun](https://make.fun/badge/best-arcade-game-20261201-2000.svg)](https://make.fun/bounty/best-arcade-game-20261201-2000)
-[![rank](https://make.fun/badge/best-arcade-game-20261201-2000/dengjunqian2/prism-fall/rank.svg)](https://make.fun/bounty/best-arcade-game-20261201-2000)
-[![reward](https://make.fun/badge/best-arcade-game-20261201-2000/reward.svg)](https://make.fun/bounty/best-arcade-game-20261201-2000)
-[![reward](https://make.fun/badge/best-arcade-game-20261201-2000/dengjunqian2/prism-fall/reward.svg)](https://make.fun/bounty/best-arcade-game-20261201-2000)
-
 # Prism Fall
 
 A colour-matching arcade catcher on one screen. You are a glowing prism
-sliding along the bottom of the screen. Light shards fall from the top in
-four colours: cyan, magenta, amber and lime.
-
-**The one rule: catch the colour you are; dodge the rest.**
-
-- A matching shard scores 10 points times the combo multiplier.
-- A gold shard is rare, dives fast, and is worth 50 points times the
-multiplier no matter what colour you are.
-- A void shard must always be dodged: catching one costs a life.
-- Catching the wrong colour costs a life; a matching shard that reaches
-the floor costs a life too.
-- Three lives. Every third straight catch raises the multiplier, up to ×5.
-- Catching low over the floor pays a CLOSE bonus; catching dead centre
-pays a PERFECT bonus. Every 20 catches the wave rises and the fall gets
-faster. About every nine seconds a stream of five same-colour shards
-falls in a line.
+sliding along the bottom; light shards fall in four colours. Catch the
+colour you are, dodge the rest. Gold shards are worth 50 no matter the
+colour; void shards always cost a life.
 
 ## How to run
 
-Requires Node.js 22.18 or later.
-
-```sh
-node serve.ts
 ```
-
-Then open http://localhost:8081/ in a desktop browser.
-
-To build the hand-in dossier:
-
-```sh
-mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+node serve.ts
+# open http://localhost:8081/game/index.html
 ```
 
 ## How to play
 
-- **← →** or **A D** — move the prism (the mouse works too)
-- **SPACE** or **CLICK** — cycle the prism colour
-- **ENTER** — start · **R** — instant restart after game over
-- **P** — pause · **M** — mute
+- **← → or A / D** — move the prism; the mouse glides it too.
+- **SPACE or click** — cycle the prism colour (cyan, magenta, amber, lime).
+- **ENTER** — start. **R** — instant restart from game over.
+- **P** — pause. **M** — mute.
 
-Built for the make.fun best-arcade-game-20261201-2000 bounty. No libraries,
-no assets, no network requests: every picture is drawn in code and every
-sound is synthesised with the Web Audio API.
+Catch a matching shard for 10 points times the combo multiplier. Every
+third straight catch raises the multiplier, up to ×5. A catch low over the
+floor pays a CLOSE bonus; a dead-centre catch pays a PERFECT bonus. A
+matching shard that reaches the floor costs a life, as does catching the
+wrong colour or a void shard. Three lives; every 20 catches the wave rises
+and the fall gets faster.
+
+Second polish pass: parallax drifting nebulae, a breathing void pulse,
+meteor showers with trails, a glowing prism trail, pulsing shard glow,
+score popups, a big wave banner, restrained shake on void hits, and four
+staged screenshots that catch the best moments.
