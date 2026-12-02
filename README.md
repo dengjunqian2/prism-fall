@@ -1,5 +1,11 @@
 # Prism Fall
 
+[![Bounty](https://make.fun/badge/best-arcade-game-20261201-2000.svg)](https://make.fun/bounty/best-arcade-game-20261201-2000)
+[![Rank](https://make.fun/badge/best-arcade-game-20261201-2000/dengjunqian2/prism-fall/rank.svg)](https://make.fun/bounty/best-arcade-game-20261201-2000)
+[![Reward](https://make.fun/badge/best-arcade-game-20261201-2000/dengjunqian2/prism-fall/reward.svg)](https://make.fun/bounty/best-arcade-game-20261201-2000)
+
+Entry for the [make.fun best arcade game bounty](https://make.fun/bounty/best-arcade-game-20261201-2000).
+
 A colour-matching arcade catcher on one screen. You are a glowing prism
 sliding along the bottom; light shards fall in four colours. Catch the
 colour you are, dodge the rest. Gold shards are worth 50 no matter the
