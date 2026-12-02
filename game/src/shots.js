@@ -1,113 +1,114 @@
-// Four staged scenes for the screenshots, each building a real playable
-// state at a chosen moment. Staged through ?shot=NAME&seed=7: the scene
-// builder freezes the game in the staged state (render only, no simulation).
+// Four staged scenes for the screenshots. Each builds a real playable
+// state at a chosen moment; the game renders it frozen (no simulation).
 import { CFG } from './config.js';
+import { mulberry32, range, pick } from './random.js';
 
-function shard(id, kind, color, x, y, rot = 0.4) {
-  return { id, kind, color, x, y, vy: 0, rot, vr: 0, r: CFG.SHARD_R, pulse: 0.8 };
+function scatter(world, rng, kinds, n, yMin, yMax) {
+  for (let i = 0; i < n; i++) {
+    const kind = pick(rng, kinds);
+    world.debugSpawn(kind, range(rng, 60, CFG.viewW - 60), range(rng, yMin, yMax), 160);
+  }
 }
 
-function base(game, { score, lives, wave, streak, caught, colorIndex, prismX }) {
-  game.score = score;
-  game.lives = lives;
-  game.wave = wave;
-  game.world.wave = wave;
-  game.streak = streak;
-  game.mult = Math.min(CFG.MULT_MAX, 1 + Math.floor(streak / CFG.MULT_STEP));
-  game.caught = caught;
-  game.prism.x = prismX;
-  game.prism.colorIndex = colorIndex;
-  game.prism.trail = [];
+export function buildShot(game, name, seed) {
+  const rng = mulberry32(seed);
+  const world = game.world;
+  world.shards = [];
   game.particles = [];
-  game.floaters = [];
+  game.floats = [];
   game.toasts = [];
+  game.banner = null;
+  game.deathBanner = null;
+  game.shotOver = false;
   game.hintT = 0;
-  game.flash = 0;
-  game.shakeT = 0;
-  game.graceT = 0;
-  game.world.shards = [];
-}
+  game.best = 2380;
 
-export function buildShot(name, game, seed) {
-  // Seed is accepted for the interface; scenes are hand-placed so every
-  // run renders the same frame.
-  void seed;
   if (name === 'cover') {
-    base(game, { score: 1250, lives: 3, wave: 3, streak: 11, caught: 54, colorIndex: 0, prismX: 640 });
-    game.bestMult = 4;
-    game.world.shards = [
-      shard(1, 'normal', 0, 180, 180, 0.3),
-      shard(2, 'normal', 1, 330, 300, 0.9),
-      shard(3, 'normal', 2, 470, 150, 0.5),
-      shard(4, 'normal', 3, 760, 340, 1.2),
-      shard(5, 'normal', 0, 920, 180, 0.7),
-      shard(6, 'normal', 1, 1080, 420, 0.2),
-      shard(7, 'normal', 2, 150, 520, 1.0),
-      shard(8, 'normal', 3, 420, 460, 0.6),
-      shard(9, 'normal', 0, 700, 520, 1.4),
-      shard(10, 'normal', 1, 1000, 560, 0.8),
-      shard(11, 'normal', 2, 1150, 240, 0.4),
-      shard(12, 'normal', 3, 260, 660, 1.1),
-      shard(13, 'gold', -1, 860, 300, 0.5),
-      shard(14, 'void', -1, 120, 420, 0.9),
-      shard(15, 'normal', 0, 580, 380, 0.2),
-    ];
-    game.floaters = [{ x: 700, y: 640, text: '+30', color: '#ffffff', life: 1.1, maxLife: 1.1, size: 24 }];
-    game.toasts = [{ text: 'WAVE 3 — faster!', sub: 'shards fall quicker now', y: 210, life: 2.2, maxLife: 2.2 }];
-    game.state = 'shot';
+    game.state = 'play';
+    game.wave = 3;
+    game.score = 1250;
+    game.lives = 3;
+    game.streak = 11;
+    game.mult = 4;
+    game.bestCombo = 4;
+    game.caught = 54;
+    game.prism.x = CFG.viewW / 2;
+    game.prism.colour = 0; // cyan
+    game.prism.trail = [];
+    scatter(world, rng, ['cyan', 'magenta', 'amber', 'lime'], 16, 90, 620);
+    world.debugSpawn('gold', 760, 170, 260);
+    world.debugSpawn('void', 150, 430, 150);
+    world.debugSpawn('cyan', 560, 560, 160);
+    world.debugSpawn('magenta', 730, 480, 160);
+    game.addFloat(640, 600, '+30', CFG.colourHex.cyan);
+    game.toasts.push({ text: 'WAVE 3 — faster!', life: 0, maxLife: 1.6 });
     return;
   }
+
   if (name === 'combo') {
-    base(game, { score: 860, lives: 3, wave: 2, streak: 15, caught: 31, colorIndex: 1, prismX: 640 });
-    game.bestMult = 5;
+    game.state = 'play';
+    game.wave = 2;
+    game.score = 860;
+    game.lives = 3;
+    game.streak = 15;
+    game.mult = 5;
+    game.bestCombo = 5;
+    game.caught = 31;
+    game.prism.x = CFG.viewW / 2;
+    game.prism.colour = 1; // magenta
+    game.prism.trail = [];
     // A vertical stream of five magenta shards above the prism.
-    game.world.shards = [
-      shard(1, 'normal', 1, 640, 180, 0.3),
-      shard(2, 'normal', 1, 640, 270, 0.6),
-      shard(3, 'normal', 1, 640, 360, 0.9),
-      shard(4, 'normal', 1, 640, 450, 0.4),
-      shard(5, 'normal', 1, 640, 540, 0.8),
-      shard(6, 'gold', -1, 980, 300, 0.5),
-      shard(7, 'normal', 0, 240, 300, 0.7),
-      shard(8, 'normal', 2, 1080, 520, 0.2),
-      shard(9, 'normal', 0, 380, 560, 1.1),
-    ];
-    game.floaters = [{ x: 560, y: 600, text: '+50', color: '#ffffff', life: 1.1, maxLife: 1.1, size: 26 }];
-    game.state = 'shot';
+    for (let i = 0; i < 5; i++) {
+      world.debugSpawn('magenta', 640, 140 + i * 62, 150);
+    }
+    world.debugSpawn('gold', 920, 300, 270);
+    scatter(world, rng, ['cyan', 'magenta', 'amber'], 6, 120, 560);
+    game.addFloat(640, 500, '+50', CFG.colourHex.magenta);
+    game.addFloat(640, 456, 'PERFECT', '#ffffff', true);
     return;
   }
+
   if (name === 'danger') {
-    base(game, { score: 2140, lives: 1, wave: 4, streak: 2, caught: 71, colorIndex: 2, prismX: 520 });
-    game.bestMult = 4;
-    game.world.shards = [
-      shard(1, 'void', -1, 520, 640, 0.6),
-      shard(2, 'normal', 2, 1230, 740, 0.3),
-      shard(3, 'normal', 0, 180, 300, 0.9),
-      shard(4, 'normal', 1, 340, 480, 0.5),
-      shard(5, 'normal', 3, 820, 260, 1.2),
-      shard(6, 'normal', 1, 1060, 420, 0.7),
-      shard(7, 'gold', -1, 950, 620, 0.4),
-      shard(8, 'normal', 0, 700, 480, 1.0),
-    ];
-    game.floaters = [{ x: 520, y: 580, text: 'VOID SHARD!', color: '#ff8fa3', life: 1.1, maxLife: 1.1, size: 34 }];
-    game.state = 'shot';
+    game.state = 'play';
+    game.wave = 4;
+    game.score = 2140;
+    game.lives = 1;
+    game.streak = 2;
+    game.mult = 1;
+    game.bestCombo = 4;
+    game.caught = 71;
+    game.prism.x = 500;
+    game.prism.colour = 2; // amber
+    game.prism.trail = [];
+    // A void shard inches above the prism.
+    world.debugSpawn('void', 500, 668, 170);
+    // A matching amber shard about to be missed at the far right edge.
+    world.debugSpawn('amber', 1220, 735, 170);
+    scatter(world, rng, ['cyan', 'magenta', 'amber', 'lime'], 7, 120, 540);
+    world.debugSpawn('gold', 880, 240, 280);
+    game.deathBanner = { text: 'VOID SHARD!', life: 0, maxLife: 999 };
     return;
   }
+
   if (name === 'over') {
-    base(game, { score: 2380, lives: 0, wave: 5, streak: 0, caught: 96, colorIndex: 0, prismX: 640 });
+    game.wave = 5;
+    game.score = 2380;
     game.best = 2380;
-    game.bestMult = 5;
-    game.closeCatches = 9;
-    game.lastDeathReason = 'WRONG COLOUR!';
-    game.world.shards = [
-      shard(1, 'normal', 0, 120, 200, 0.4),
-      shard(2, 'normal', 1, 1150, 300, 0.9),
-      shard(3, 'normal', 2, 100, 620, 0.6),
-      shard(4, 'void', -1, 1180, 660, 0.3),
-      shard(5, 'normal', 3, 200, 110, 1.1),
-    ];
-    game.state = 'over';
+    game.lives = 0;
+    game.streak = 18;
+    game.mult = 1;
+    game.bestCombo = 5;
+    game.caught = 96;
+    game.closeCount = 9;
+    game.finalReason = 'WRONG COLOUR!';
+    game.finalStats = { wave: 5, caught: 96, bestCombo: 5, close: 9 };
+    game.prism.x = CFG.viewW / 2;
+    game.prism.colour = 0;
+    game.shotOver = true;
+    scatter(world, rng, ['cyan', 'magenta', 'amber', 'lime'], 7, 120, 560);
+    world.debugSpawn('gold', 300, 300, 200);
     return;
   }
+
   throw new Error(`unknown shot scene: ${name}`);
 }

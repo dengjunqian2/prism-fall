@@ -1,17 +1,15 @@
-// Synthesised sound bank (Web Audio API, no assets). Audio starts only
-// after the player's first key press or click. M toggles mute.
-
-export class SoundBank {
+// Every sound is synthesised with the Web Audio API. Audio only starts
+// after the player's first key press or click (browsers require a gesture).
+export class AudioBank {
   constructor() {
     this.ctx = null;
     this.master = null;
     this.muted = false;
     this.padNodes = null;
-    this.padBase = 110; // pad root frequency, rises slightly with the wave.
+    this.padWave = 1;
   }
 
-  // Call from the first user gesture.
-  unlock() {
+  ensure() {
     if (this.ctx) {
       if (this.ctx.state === 'suspended') this.ctx.resume();
       return;
@@ -29,82 +27,82 @@ export class SoundBank {
     if (this.master) this.master.gain.value = m ? 0 : 0.5;
   }
 
-  toggleMute() {
-    this.setMuted(!this.muted);
-    return this.muted;
-  }
-
-  _tone(freq, dur, type, vol, when = 0, slideTo = null) {
+  tone(freq, dur, type, vol, when = 0, slideTo = 0) {
     if (!this.ctx || this.muted) return;
     const t0 = this.ctx.currentTime + when;
-    const osc = this.ctx.createOscillator();
+    const o = this.ctx.createOscillator();
     const g = this.ctx.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, t0);
-    if (slideTo !== null) osc.frequency.exponentialRampToValueAtTime(slideTo, t0 + dur);
-    g.gain.setValueAtTime(0.0001, t0);
-    g.gain.exponentialRampToValueAtTime(vol, t0 + 0.012);
+    o.type = type;
+    o.frequency.setValueAtTime(freq, t0);
+    if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t0 + dur);
+    g.gain.setValueAtTime(0, t0);
+    g.gain.linearRampToValueAtTime(vol, t0 + 0.01);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-    osc.connect(g);
+    o.connect(g);
     g.connect(this.master);
-    osc.start(t0);
-    osc.stop(t0 + dur + 0.05);
+    o.start(t0);
+    o.stop(t0 + dur + 0.05);
   }
 
-  // Catch blip; pitch climbs with the streak.
-  catchBlip(streak) {
-    const f = 520 * Math.pow(1.045, Math.min(streak, 24));
-    this._tone(f, 0.12, 'sine', 0.32);
-    this._tone(f * 2, 0.08, 'triangle', 0.1);
+  // Catch blip; the pitch climbs with the streak.
+  blip(streak) {
+    const f = Math.min(440 + streak * 28, 1180);
+    this.tone(f, 0.09, 'sine', 0.22, 0, f * 1.5);
   }
 
-  goldChime() {
-    this._tone(1046, 0.16, 'sine', 0.3);
-    this._tone(1568, 0.28, 'sine', 0.28, 0.09);
+  gold() {
+    this.tone(880, 0.12, 'sine', 0.25);
+    this.tone(1318, 0.22, 'sine', 0.25, 0.09);
   }
 
-  wrongBuzz() {
-    this._tone(140, 0.28, 'sawtooth', 0.3, 0, 70);
+  wrong() {
+    this.tone(120, 0.18, 'sawtooth', 0.22, 0, 70);
   }
 
-  missThud() {
-    this._tone(90, 0.22, 'sine', 0.42, 0, 45);
+  miss() {
+    this.tone(95, 0.22, 'sine', 0.3, 0, 55);
   }
 
-  waveArpeggio() {
-    [523, 659, 784].forEach((f, i) => this._tone(f, 0.14, 'triangle', 0.25, i * 0.07));
+  waveUp() {
+    this.tone(523, 0.1, 'triangle', 0.2);
+    this.tone(659, 0.1, 'triangle', 0.2, 0.09);
+    this.tone(784, 0.18, 'triangle', 0.22, 0.18);
   }
 
   gameOver() {
-    [392, 330, 262, 196].forEach((f, i) => this._tone(f, 0.24, 'triangle', 0.26, i * 0.13));
+    this.tone(392, 0.16, 'triangle', 0.22);
+    this.tone(330, 0.16, 'triangle', 0.22, 0.14);
+    this.tone(262, 0.16, 'triangle', 0.22, 0.28);
+    this.tone(196, 0.3, 'triangle', 0.24, 0.42);
   }
 
-  cycleClick() {
-    this._tone(880, 0.05, 'square', 0.12);
+  click() {
+    this.tone(1250, 0.035, 'square', 0.08);
   }
 
   startJingle() {
-    [523, 659, 784, 1046].forEach((f, i) => this._tone(f, 0.12, 'triangle', 0.22, i * 0.06));
+    this.tone(523, 0.1, 'triangle', 0.2);
+    this.tone(659, 0.1, 'triangle', 0.2, 0.09);
+    this.tone(784, 0.2, 'triangle', 0.22, 0.18);
   }
 
-  // Soft background pad: two detuned sines through a lowpass. Its root
-  // rises a semitone every two waves; keep it subtle and muteable.
+  // A soft background pad whose pitch rises slightly with the wave.
   startPad() {
     if (!this.ctx || this.padNodes) return;
     const g = this.ctx.createGain();
-    g.gain.value = 0.045;
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.value = 700;
+    g.gain.value = 0.035;
+    const filt = this.ctx.createBiquadFilter();
+    filt.type = 'lowpass';
+    filt.frequency.value = 700;
     const o1 = this.ctx.createOscillator();
     const o2 = this.ctx.createOscillator();
     o1.type = 'sine';
     o2.type = 'sine';
-    o1.frequency.value = this.padBase;
-    o2.frequency.value = this.padBase * 1.5;
-    o1.connect(filter);
-    o2.connect(filter);
-    filter.connect(g);
+    o1.frequency.value = 110;
+    o2.frequency.value = 164.81;
+    o1.connect(filt);
+    o2.connect(filt);
+    filt.connect(g);
     g.connect(this.master);
     o1.start();
     o2.start();
@@ -112,22 +110,11 @@ export class SoundBank {
   }
 
   setWave(wave) {
-    const f = this.padBase * Math.pow(2, Math.floor((wave - 1) / 2) / 12);
-    if (this.padNodes && this.ctx) {
-      this.padNodes.o1.frequency.setTargetAtTime(f, this.ctx.currentTime, 0.4);
-      this.padNodes.o2.frequency.setTargetAtTime(f * 1.5, this.ctx.currentTime, 0.4);
-    }
-  }
-
-  stopPad() {
-    if (!this.padNodes) return;
-    try {
-      this.padNodes.o1.stop();
-      this.padNodes.o2.stop();
-    } catch (e) {
-      /* already stopped */
-    }
-    this.padNodes.g.disconnect();
-    this.padNodes = null;
+    if (!this.padNodes || wave === this.padWave) return;
+    this.padWave = wave;
+    const lift = 1 + (wave - 1) * 0.03;
+    const t = this.ctx.currentTime;
+    this.padNodes.o1.frequency.linearRampToValueAtTime(110 * lift, t + 1.5);
+    this.padNodes.o2.frequency.linearRampToValueAtTime(164.81 * lift, t + 1.5);
   }
 }

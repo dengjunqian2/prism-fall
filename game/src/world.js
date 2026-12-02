@@ -1,130 +1,140 @@
 // The falling field: spawning, the stream pattern, per-wave colours and
-// speeds, moving shards, the triangle catch test, and shards that reach
-// the floor.
-import { CFG, fallSpeed, spawnInterval, waveColors } from './config.js';
+// speeds, moving shards, the triangle catch test, and the shards that
+// reached the floor.
+import { CFG } from './config.js';
+import { pick, range } from './random.js';
 
-let shardId = 0;
+const FALL_SPEEDS = {
+  cyan: 1.0,
+  magenta: 1.0,
+  amber: 1.05,
+  lime: 0.95,
+};
 
 export class World {
   constructor(rng) {
     this.rng = rng;
     this.shards = [];
-    this.spawnT = 0.4;
-    this.streamT = CFG.STREAM_EVERY * 0.6;
-    this.goldT = 7;
-    this.wave = 1;
+    this.spawnTimer = 0.6;
+    this.streamTimer = 6;
+    this.goldTimer = range(rng, CFG.goldEveryMin, CFG.goldEveryMax);
+    this.time = 0;
   }
 
-  reset() {
-    this.shards = [];
-    this.spawnT = 0.4;
-    this.streamT = CFG.STREAM_EVERY * 0.6;
-    this.goldT = 7;
-    this.wave = 1;
+  coloursForWave(wave) {
+    if (wave === 1) return ['cyan', 'magenta'];
+    if (wave === 2) return ['cyan', 'magenta', 'amber'];
+    return ['cyan', 'magenta', 'amber', 'lime'];
   }
 
-  _speed(wave, gold) {
-    const base = fallSpeed(wave) * (1 + (this.rng.f() - 0.5) * CFG.FALL_JITTER);
-    return gold ? base * CFG.GOLD_FALL_MULT : base;
+  fallSpeed(wave) {
+    return CFG.fallBase * Math.pow(CFG.fallPerWave, wave - 1);
   }
 
-  _make(kind, colorIndex, x, y, wave) {
-    const gold = kind === 'gold';
+  spawnInterval(wave) {
+    return CFG.spawnBase * Math.pow(CFG.spawnPerWave, wave - 1);
+  }
+
+  makeShard(kind, x, y, vy) {
     return {
-      id: ++shardId,
       kind,
-      color: colorIndex, // index into CFG.COLORS; -1 for gold/void.
       x,
       y,
-      vy: this._speed(wave, gold),
-      rot: this.rng.range(0, Math.PI * 2),
-      vr: this.rng.range(-CFG.SHARD_SPIN, CFG.SHARD_SPIN),
-      r: CFG.SHARD_R,
-      pulse: this.rng.range(0, Math.PI * 2), // glow pulse phase.
+      vy,
+      rot: this.rng() * Math.PI * 2,
+      rotV: (this.rng() - 0.5) * 1.6,
+      size: kind === 'gold' ? CFG.shardHalf + 3 : CFG.shardHalf,
+      born: this.time,
     };
   }
 
-  _spawnOne(wave) {
-    const colors = waveColors(wave);
-    const x = this.rng.range(40, CFG.VIEW_W - 40);
-    if (wave >= 2 && this.rng.chance(CFG.VOID_CHANCE)) {
-      this.shards.push(this._make('void', -1, x, -30, wave));
-      return;
-    }
-    const color = this.rng.pick(colors);
-    this.shards.push(this._make('normal', color, x, -30, wave));
+  spawnOne(wave) {
+    const colours = this.coloursForWave(wave);
+    let kind = pick(this.rng, colours);
+    if (wave >= 2 && this.rng() < CFG.voidChance) kind = 'void';
+    const x = range(this.rng, 40, CFG.viewW - 40);
+    const vy = this.fallSpeed(wave) * (FALL_SPEEDS[kind] || 1) * range(this.rng, 0.9, 1.1);
+    this.shards.push(this.makeShard(kind, x, -30, vy));
   }
 
-  _spawnStream(wave) {
-    const colors = waveColors(wave);
-    const color = this.rng.pick(colors);
-    const x = this.rng.range(90, CFG.VIEW_W - 90);
-    for (let i = 0; i < CFG.STREAM_COUNT; i++) {
-      const s = this._make('normal', color, x, -30 - i * 72, wave);
-      s.vy = fallSpeed(wave); // the stream falls in step.
-      this.shards.push(s);
+  spawnStream(wave) {
+    const colours = this.coloursForWave(wave);
+    const kind = pick(this.rng, colours);
+    const x = range(this.rng, 80, CFG.viewW - 80);
+    const vy = this.fallSpeed(wave) * range(this.rng, 0.9, 1.05);
+    for (let i = 0; i < CFG.streamCount; i++) {
+      this.shards.push(this.makeShard(kind, x, -30 - i * 52, vy));
     }
   }
 
-  _spawnGold(wave) {
-    const x = this.rng.range(60, CFG.VIEW_W - 60);
-    this.shards.push(this._make('gold', -1, x, -30, wave));
+  spawnGold(wave) {
+    const x = range(this.rng, 60, CFG.viewW - 60);
+    const vy = this.fallSpeed(wave) * CFG.goldFallMult;
+    this.shards.push(this.makeShard('gold', x, -30, vy));
   }
 
-  // Half-width of the prism triangle at height y (apex narrow, base wide).
-  static halfWidthAt(y) {
-    const apex = CFG.PRISM_CY - CFG.PRISM_H / 2;
-    const base = CFG.PRISM_CY + CFG.PRISM_H / 2;
-    if (y < apex || y > base) return -1;
-    const t = (y - apex) / CFG.PRISM_H;
-    return (CFG.PRISM_W / 2) * t;
+  // Test helper and staged scenes use this to place a shard exactly.
+  debugSpawn(kind, x, y, vy = 200) {
+    const s = this.makeShard(kind, x, y, vy);
+    this.shards.push(s);
+    return s;
   }
 
-  // Does this shard overlap the prism triangle?
-  static overlapsPrism(shard, prismX) {
-    const hw = World.halfWidthAt(shard.y);
-    if (hw < 0) return false;
-    return Math.abs(shard.x - prismX) <= hw + shard.r * 0.55;
-  }
-
-  // Move the field one step. Returns events for the game to resolve:
-  // {type:'catch', shard, dx} and {type:'floor', shard}.
-  update(dt, prismX, prismColor) {
-    const events = [];
-    const wave = this.wave;
-
-    this.spawnT -= dt;
-    if (this.spawnT <= 0) {
-      this._spawnOne(wave);
-      this.spawnT = spawnInterval(wave) * this.rng.range(0.8, 1.2);
+  update(dt, wave) {
+    this.time += dt;
+    this.spawnTimer -= dt;
+    if (this.spawnTimer <= 0) {
+      this.spawnOne(wave);
+      this.spawnTimer = this.spawnInterval(wave) * range(this.rng, 0.85, 1.15);
     }
-    this.streamT -= dt;
-    if (this.streamT <= 0) {
-      this._spawnStream(wave);
-      this.streamT = CFG.STREAM_EVERY * this.rng.range(0.9, 1.15);
+    this.streamTimer -= dt;
+    if (this.streamTimer <= 0) {
+      this.spawnStream(wave);
+      this.streamTimer = CFG.streamEvery * range(this.rng, 0.9, 1.1);
     }
-    this.goldT -= dt;
-    if (this.goldT <= 0) {
-      this._spawnGold(wave);
-      this.goldT = this.rng.range(CFG.GOLD_EVERY_MIN, CFG.GOLD_EVERY_MAX);
+    this.goldTimer -= dt;
+    if (this.goldTimer <= 0) {
+      this.spawnGold(wave);
+      this.goldTimer = range(this.rng, CFG.goldEveryMin, CFG.goldEveryMax);
     }
-
-    const keep = [];
     for (const s of this.shards) {
       s.y += s.vy * dt;
-      s.rot += s.vr * dt;
-      s.pulse += dt * 3;
-      if (World.overlapsPrism(s, prismX)) {
-        events.push({ type: 'catch', shard: s, dx: s.x - prismX });
-        continue;
-      }
-      if (s.y >= CFG.FLOOR_Y) {
-        events.push({ type: 'floor', shard: s });
-        continue;
-      }
-      keep.push(s);
+      s.rot += s.rotV * dt;
     }
-    this.shards = keep;
-    return events;
+  }
+
+  // Half-width of the prism triangle at height y (apex 717, base 747).
+  prismHalfWidthAt(y) {
+    const top = CFG.prismY - CFG.prismH / 2;
+    const bottom = CFG.prismY + CFG.prismH / 2;
+    if (y < top || y > bottom) return -1;
+    return (CFG.prismW / 2) * ((y - top) / CFG.prismH);
+  }
+
+  // The first shard whose centre overlaps the prism triangle, if any.
+  testCatch(prismX) {
+    for (let i = 0; i < this.shards.length; i++) {
+      const s = this.shards[i];
+      const hw = this.prismHalfWidthAt(s.y);
+      if (hw < 0) continue;
+      if (Math.abs(s.x - prismX) <= hw + 9) {
+        this.shards.splice(i, 1);
+        return s;
+      }
+    }
+    return null;
+  }
+
+  // Shards that fell past the floor line.
+  collectFloored() {
+    const out = [];
+    for (let i = this.shards.length - 1; i >= 0; i--) {
+      const s = this.shards[i];
+      if (s.y - s.size > CFG.floorY) {
+        out.push(s);
+        this.shards.splice(i, 1);
+      }
+    }
+    return out;
   }
 }

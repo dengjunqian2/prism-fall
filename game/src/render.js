@@ -1,633 +1,417 @@
 // All drawing: background, shards of each kind, the prism, particles,
-// floating texts, toasts, the hint line, the HUD, and the title, pause and
-// game-over screens. Pure canvas 2D, no assets.
+// floating texts, toasts, the wave banner, the hint line, the HUD, and the
+// title, pause and game-over screens.
 import { CFG } from './config.js';
 
-function rr(ctx, x, y, w, h, r) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
+function hexA(hex, alpha) {
+  const n = parseInt(hex.slice(1), 16);
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  return `rgba(${r},${g},${b},${alpha})`;
 }
 
-function heart(ctx, x, y, s, fill) {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.scale(s / 16, s / 16);
-  ctx.beginPath();
-  ctx.moveTo(0, 5);
-  ctx.bezierCurveTo(-9, -3, -6, -11, 0, -5);
-  ctx.bezierCurveTo(6, -11, 9, -3, 0, 5);
-  ctx.closePath();
-  ctx.fillStyle = fill;
-  ctx.fill();
-  ctx.restore();
-}
+function drawBackground(ctx, game) {
+  const W = CFG.viewW;
+  const H = CFG.viewH;
+  const t = game.animTime;
 
-function diamond(ctx, x, y, r, rot) {
-  ctx.beginPath();
-  ctx.moveTo(x + r * Math.cos(rot), y + r * Math.sin(rot));
-  for (let i = 1; i < 4; i++) {
-    const a = rot + (i * Math.PI) / 2;
-    ctx.lineTo(x + r * Math.cos(a), y + r * Math.sin(a));
-  }
-  ctx.closePath();
-}
-
-// ---------------------------------------------------------------- background
-
-export function drawBackground(ctx, g) {
-  const { W, H } = { W: CFG.VIEW_W, H: CFG.VIEW_H };
-  // Deep indigo sky.
-  const sky = ctx.createLinearGradient(0, 0, 0, H);
-  sky.addColorStop(0, '#12082e');
-  sky.addColorStop(0.45, '#1b0f45');
-  sky.addColorStop(0.8, '#241159');
-  sky.addColorStop(1, '#160a33');
-  ctx.fillStyle = sky;
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#0b0626');
+  g.addColorStop(0.55, '#120a3d');
+  g.addColorStop(1, '#0a0424');
+  ctx.fillStyle = g;
   ctx.fillRect(0, 0, W, H);
 
-  // Slow aurora bands drifting across the sky.
-  ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
-  const drift = g.time * 12;
-  for (let i = 0; i < 3; i++) {
-    const y = 120 + i * 190;
-    const grad = ctx.createLinearGradient(0, y - 90, 0, y + 90);
-    const hue = i === 0 ? '168,110,255' : i === 1 ? '37,213,242' : '255,63,212';
-    grad.addColorStop(0, `rgba(${hue},0)`);
-    grad.addColorStop(0.5, `rgba(${hue},0.10)`);
-    grad.addColorStop(1, `rgba(${hue},0)`);
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.moveTo(0, y - 60);
-    for (let x = 0; x <= W; x += 80) {
-      ctx.lineTo(x, y - 60 + Math.sin((x + drift * (i + 1)) / 260 + i * 2) * 34);
-    }
-    for (let x = W; x >= 0; x -= 80) {
-      ctx.lineTo(x, y + 60 + Math.sin((x + drift * (i + 1)) / 260 + i * 2) * 34);
-    }
-    ctx.closePath();
-    ctx.fill();
+  // Three slowly drifting nebulae (parallax: each drifts at its own pace).
+  for (const n of game.nebulae) {
+    const dx = Math.sin(t * 0.05 + n.phase) * n.drift * 4;
+    const dy = Math.cos(t * 0.04 + n.phase) * n.drift * 2;
+    const rg = ctx.createRadialGradient(n.x + dx, n.y + dy, 10, n.x + dx, n.y + dy, n.r);
+    rg.addColorStop(0, `rgba(${n.hue},0.20)`);
+    rg.addColorStop(1, `rgba(${n.hue},0)`);
+    ctx.fillStyle = rg;
+    ctx.fillRect(n.x + dx - n.r, n.y + dy - n.r, n.r * 2, n.r * 2);
   }
-  ctx.restore();
 
-  // Two soft nebula blobs.
-  nebula(ctx, 210, 150, 260, '138,92,246', 0.16);
-  nebula(ctx, 1060, 620, 300, '59,130,246', 0.13);
-  nebula(ctx, 980, 120, 180, '236,72,153', 0.08);
+  // The void pulse: a slow breathing glow at the centre of the field.
+  const pulse = 0.035 + 0.03 * (0.5 + 0.5 * Math.sin((t * Math.PI * 2) / 6));
+  const vp = ctx.createRadialGradient(W / 2, H / 2, 20, W / 2, H / 2, 420);
+  vp.addColorStop(0, `rgba(139,92,246,${pulse})`);
+  vp.addColorStop(1, 'rgba(139,92,246,0)');
+  ctx.fillStyle = vp;
+  ctx.fillRect(0, 0, W, H);
 
-  // Twinkling stars in three parallax layers.
-  for (const s of g.stars) {
-    const tw = 0.45 + 0.55 * Math.sin(g.time * s.tw + s.phase);
-    ctx.globalAlpha = tw * s.a;
-    ctx.fillStyle = s.warm ? '#ffe9c4' : '#dbeafe';
+  // Stars: 130 in three layers, twinkling.
+  for (const s of game.stars) {
+    const a = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t * s.speed + s.phase));
+    ctx.globalAlpha = a * (0.5 + s.layer * 0.25);
+    ctx.fillStyle = '#dfe9ff';
     ctx.beginPath();
     ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.globalAlpha = 1;
 
-  // Shooting stars.
-  ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
-  for (const m of g.meteors) {
-    const grad = ctx.createLinearGradient(m.x, m.y, m.x - m.vx * 0.09, m.y - m.vy * 0.09);
-    grad.addColorStop(0, 'rgba(255,255,255,0.9)');
-    grad.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.strokeStyle = grad;
-    ctx.lineWidth = 2;
+  // Meteors with fading trails.
+  for (const m of game.meteors) {
+    const fade = Math.min(1, m.life / 0.5);
+    const tailX = m.x - m.vx * 0.14;
+    const tailY = m.y - m.vy * 0.14;
+    const lg = ctx.createLinearGradient(m.x, m.y, tailX, tailY);
+    lg.addColorStop(0, `rgba(255,255,255,${0.9 * fade})`);
+    lg.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.strokeStyle = lg;
+    ctx.lineWidth = m.shower ? 3 : 2;
     ctx.beginPath();
     ctx.moveTo(m.x, m.y);
-    ctx.lineTo(m.x - m.vx * 0.09, m.y - m.vy * 0.09);
+    ctx.lineTo(tailX, tailY);
     ctx.stroke();
   }
-  ctx.restore();
-
-  // Floor line: a faint violet gradient ribbon.
-  const fg = ctx.createLinearGradient(0, 0, W, 0);
-  fg.addColorStop(0, 'rgba(168,110,255,0)');
-  fg.addColorStop(0.5, 'rgba(168,110,255,0.55)');
-  fg.addColorStop(1, 'rgba(168,110,255,0)');
-  ctx.fillStyle = fg;
-  ctx.fillRect(0, CFG.FLOOR_Y, W, 2);
-  ctx.fillStyle = 'rgba(168,110,255,0.10)';
-  ctx.fillRect(0, CFG.FLOOR_Y + 2, W, 26);
-
-  // Danger vignette on the last life: a slow red pulse at the edges.
-  if (g.lives === 1 && (g.state === 'playing' || g.state === 'shot')) {
-    const pulse = 0.10 + 0.06 * Math.sin(g.time * 4);
-    const vg = ctx.createRadialGradient(640, 400, 320, 640, 400, 760);
-    vg.addColorStop(0, 'rgba(255,40,60,0)');
-    vg.addColorStop(1, `rgba(255,40,60,${pulse})`);
-    ctx.fillStyle = vg;
-    ctx.fillRect(0, 0, W, H);
-  }
 }
 
-function nebula(ctx, x, y, r, rgb, a) {
-  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-  g.addColorStop(0, `rgba(${rgb},${a})`);
-  g.addColorStop(1, `rgba(${rgb},0)`);
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.fill();
-}
-
-// ---------------------------------------------------------------- shards
-
-export function drawShards(ctx, g) {
-  for (const s of g.world.shards) drawShard(ctx, s, g.time);
-}
-
-export function drawShard(ctx, s, t) {
-  const pulse = 1 + 0.10 * Math.sin(s.pulse);
-  const r = s.r * pulse;
+function drawShard(ctx, s, time) {
+  const pulse = 1 + 0.12 * Math.sin(time * 3 + s.born * 5);
+  const hex = s.kind === 'gold' ? CFG.goldHex : s.kind === 'void' ? CFG.voidOutline : CFG.colourHex[s.kind];
+  const r = s.size * pulse;
   ctx.save();
   ctx.translate(s.x, s.y);
-  ctx.shadowBlur = 22;
-  if (s.kind === 'gold') {
-    // Gold must read as special at a glance: bigger, brighter, star glint.
-    ctx.shadowColor = CFG.GOLD.glow;
-    ctx.shadowBlur = 34;
-    ctx.fillStyle = CFG.GOLD.main;
-    diamond(ctx, 0, 0, r + 6, s.rot);
-    ctx.fill();
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = CFG.GOLD.light;
-    diamond(ctx, 0, 0, r * 0.55, s.rot);
-    ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    diamond(ctx, 0, 0, r * 0.28, -s.rot);
-    ctx.fill();
-    // Four-point star glint.
-    ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+  ctx.rotate(s.rot);
+  ctx.shadowColor = hex;
+  ctx.shadowBlur = 16;
+  ctx.fillStyle = s.kind === 'void' ? CFG.voidHex : hex;
+  ctx.beginPath();
+  ctx.moveTo(0, -r);
+  ctx.lineTo(r * 0.8, 0);
+  ctx.lineTo(0, r);
+  ctx.lineTo(-r * 0.8, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  if (s.kind === 'void') {
+    ctx.strokeStyle = CFG.voidOutline;
     ctx.lineWidth = 2;
-    const gl = r * 1.5;
+    ctx.stroke();
+  }
+  // White inner diamond.
+  ctx.fillStyle = s.kind === 'gold' ? '#fffbe8' : 'rgba(255,255,255,0.9)';
+  const ir = r * 0.42;
+  ctx.beginPath();
+  ctx.moveTo(0, -ir);
+  ctx.lineTo(ir * 0.8, 0);
+  ctx.lineTo(0, ir);
+  ctx.lineTo(-ir * 0.8, 0);
+  ctx.closePath();
+  ctx.fill();
+  if (s.kind === 'gold') {
+    // Four-point star glint on gold shards.
+    ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.moveTo(-gl, 0);
-    ctx.lineTo(gl, 0);
-    ctx.moveTo(0, -gl);
-    ctx.lineTo(0, gl);
+    ctx.moveTo(0, -r - 7);
+    ctx.lineTo(0, r + 7);
+    ctx.moveTo(-r - 7, 0);
+    ctx.lineTo(r + 7, 0);
     ctx.stroke();
-  } else if (s.kind === 'void') {
-    ctx.shadowColor = CFG.VOID.glow;
-    ctx.fillStyle = CFG.VOID.main;
-    diamond(ctx, 0, 0, r, s.rot);
-    ctx.fill();
-    ctx.shadowBlur = 0;
-    ctx.strokeStyle = CFG.VOID.edge;
-    ctx.lineWidth = 2.5;
-    diamond(ctx, 0, 0, r, s.rot);
-    ctx.stroke();
-    ctx.fillStyle = CFG.VOID.light;
-    diamond(ctx, 0, 0, r * 0.34, s.rot);
-    ctx.fill();
-  } else {
-    const c = CFG.COLORS[s.color];
-    ctx.shadowColor = c.glow;
-    ctx.fillStyle = c.main;
-    diamond(ctx, 0, 0, r, s.rot);
-    ctx.fill();
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = c.light;
-    diamond(ctx, 0, 0, r * 0.52, s.rot);
-    ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    diamond(ctx, 0, 0, r * 0.26, -s.rot);
-    ctx.fill();
   }
   ctx.restore();
 }
 
-// ---------------------------------------------------------------- prism
-
-export function drawPrism(ctx, g) {
-  const p = g.prism;
-  const c = CFG.COLORS[p.colorIndex];
-  const apexY = CFG.PRISM_CY - CFG.PRISM_H / 2;
-  const baseY = CFG.PRISM_CY + CFG.PRISM_H / 2;
-  const half = CFG.PRISM_W / 2;
+function drawPrism(ctx, game) {
+  const p = game.prism;
+  const hex = CFG.colourHex[game.colourName()];
+  const top = CFG.prismY - CFG.prismH / 2;
+  const bottom = CFG.prismY + CFG.prismH / 2;
+  const half = CFG.prismW / 2;
 
   // Glowing trail behind the prism.
-  ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
   for (let i = 0; i < p.trail.length; i++) {
-    const tr = p.trail[i];
-    const a = (tr.a * (i + 1)) / p.trail.length;
-    ctx.globalAlpha = a * 0.5;
-    ctx.fillStyle = c.main;
+    const tp = p.trail[i];
+    const a = (i / p.trail.length) * 0.16;
+    ctx.fillStyle = hexA(hex, a);
     ctx.beginPath();
-    ctx.moveTo(tr.x, apexY + 6);
-    ctx.lineTo(tr.x - half * 0.8, baseY);
-    ctx.lineTo(tr.x + half * 0.8, baseY);
+    ctx.moveTo(tp.x, top);
+    ctx.lineTo(tp.x + half * (i / p.trail.length), bottom);
+    ctx.lineTo(tp.x - half * (i / p.trail.length), bottom);
     ctx.closePath();
     ctx.fill();
   }
-  ctx.restore();
 
-  // The triangle: bright body, white core, strong glow.
   ctx.save();
-  ctx.shadowColor = c.glow;
-  ctx.shadowBlur = 30;
-  const body = ctx.createLinearGradient(p.x, apexY, p.x, baseY);
-  body.addColorStop(0, c.light);
-  body.addColorStop(0.45, c.main);
-  body.addColorStop(1, c.deep);
-  ctx.fillStyle = body;
+  ctx.shadowColor = hex;
+  ctx.shadowBlur = 22;
+  ctx.fillStyle = hex;
   ctx.beginPath();
-  ctx.moveTo(p.x, apexY);
-  ctx.lineTo(p.x - half, baseY);
-  ctx.lineTo(p.x + half, baseY);
+  ctx.moveTo(p.x, top);
+  ctx.lineTo(p.x + half, bottom);
+  ctx.lineTo(p.x - half, bottom);
   ctx.closePath();
   ctx.fill();
   ctx.shadowBlur = 0;
-  ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-  ctx.lineWidth = 2;
-  ctx.stroke();
   // White core.
   ctx.fillStyle = 'rgba(255,255,255,0.92)';
   ctx.beginPath();
-  ctx.moveTo(p.x, apexY + 9);
-  ctx.lineTo(p.x - half * 0.42, baseY - 4);
-  ctx.lineTo(p.x + half * 0.42, baseY - 4);
+  ctx.moveTo(p.x, top + 7);
+  ctx.lineTo(p.x + half * 0.55, bottom - 4);
+  ctx.lineTo(p.x - half * 0.55, bottom - 4);
   ctx.closePath();
   ctx.fill();
   ctx.restore();
 
-  // Colour pips beneath: the cycle order, current lit, others dimmed.
-  const pipY = baseY + 14;
-  const pipR = 5;
-  const gap = 20;
-  const total = (CFG.COLORS.length - 1) * gap;
-  CFG.COLORS.forEach((col, i) => {
-    const x = p.x - total / 2 + i * gap;
-    ctx.save();
-    if (i === p.colorIndex) {
-      ctx.shadowColor = col.glow;
-      ctx.shadowBlur = 12;
-      ctx.fillStyle = col.main;
-    } else {
-      ctx.globalAlpha = 0.35;
-      ctx.fillStyle = col.main;
-    }
+  // Colour pips beneath, showing the cycle order; the current one is lit.
+  for (let i = 0; i < CFG.colours.length; i++) {
+    const px = p.x - 27 + i * 18;
+    const py = bottom + 12;
+    ctx.fillStyle = i === p.colour ? CFG.colourHex[CFG.colours[i]] : 'rgba(255,255,255,0.18)';
     ctx.beginPath();
-    ctx.arc(x, pipY, pipR, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  });
-}
-
-// ---------------------------------------------------------------- effects
-
-export function drawParticles(ctx, g) {
-  ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
-  for (const pt of g.particles) {
-    const a = Math.max(0, pt.life / pt.maxLife);
-    ctx.globalAlpha = a;
-    ctx.fillStyle = pt.color;
-    ctx.beginPath();
-    ctx.arc(pt.x, pt.y, pt.size * a + 0.5, 0, Math.PI * 2);
+    ctx.arc(px, py, i === p.colour ? 5 : 3.5, 0, Math.PI * 2);
     ctx.fill();
   }
-  ctx.restore();
 }
 
-export function drawFloaters(ctx, g) {
-  ctx.save();
-  ctx.textAlign = 'center';
-  for (const f of g.floaters) {
-    const a = Math.max(0, f.life / f.maxLife);
+function drawFloor(ctx) {
+  const g = ctx.createLinearGradient(0, 0, CFG.viewW, 0);
+  g.addColorStop(0, 'rgba(139,92,246,0)');
+  g.addColorStop(0.5, 'rgba(139,92,246,0.5)');
+  g.addColorStop(1, 'rgba(139,92,246,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, CFG.floorY, CFG.viewW, 2);
+}
+
+function drawParticles(ctx, game) {
+  for (const p of game.particles) {
+    const a = Math.max(0, p.life / p.maxLife);
     ctx.globalAlpha = a;
-    ctx.font = `800 ${f.size}px Arial, sans-serif`;
-    ctx.shadowColor = f.color;
-    ctx.shadowBlur = 14;
-    ctx.fillStyle = f.color;
-    ctx.fillText(f.text, f.x, f.y);
+    ctx.fillStyle = p.colour;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size * a + 0.5, 0, Math.PI * 2);
+    ctx.fill();
   }
-  ctx.restore();
+  ctx.globalAlpha = 1;
 }
 
-export function drawToasts(ctx, g) {
-  ctx.save();
-  ctx.textAlign = 'center';
-  for (const t of g.toasts) {
-    const a = Math.max(0, Math.min(1, t.life / (t.maxLife * 0.5)));
-    ctx.globalAlpha = a;
-    const y = t.y - (1 - t.life / t.maxLife) * 12;
-    ctx.font = '800 34px Arial, sans-serif';
-    ctx.shadowColor = 'rgba(255,255,255,0.6)';
-    ctx.shadowBlur = 16;
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText(t.text, CFG.VIEW_W / 2, y);
-    if (t.sub) {
-      ctx.font = '600 17px Arial, sans-serif';
-      ctx.shadowBlur = 8;
-      ctx.fillStyle = '#dbeafe';
-      ctx.fillText(t.sub, CFG.VIEW_W / 2, y + 26);
-    }
-  }
-  ctx.restore();
-}
-
-// ---------------------------------------------------------------- HUD
-
-export function drawHUD(ctx, g) {
-  // Score, big across the top centre.
-  ctx.save();
-  ctx.textAlign = 'center';
-  ctx.font = '600 15px Arial, sans-serif';
-  ctx.fillStyle = 'rgba(219,234,254,0.75)';
-  ctx.fillText('S C O R E', CFG.VIEW_W / 2, 34);
-  ctx.font = '900 56px Arial, sans-serif';
-  ctx.shadowColor = 'rgba(255,255,255,0.45)';
-  ctx.shadowBlur = 18;
-  ctx.fillStyle = '#ffffff';
-  ctx.fillText(String(g.score), CFG.VIEW_W / 2, 88);
-  ctx.restore();
-
-  // Combo multiplier under the score, with a progress bar.
-  if (g.mult > 1 || g.streak > 0) {
-    const cx = CFG.VIEW_W / 2;
-    const y = 106;
+function drawFloats(ctx, game) {
+  for (const f of game.floats) {
+    const a = Math.max(0, 1 - f.life / f.maxLife);
     ctx.save();
+    ctx.globalAlpha = a;
+    ctx.translate(f.x, f.y);
+    ctx.scale(f.pop, f.pop);
+    ctx.font = f.big ? 'bold 30px sans-serif' : 'bold 22px sans-serif';
     ctx.textAlign = 'center';
-    ctx.font = '800 22px Arial, sans-serif';
-    ctx.fillStyle = g.mult >= 5 ? '#ffd94a' : '#ffb02e';
-    ctx.shadowColor = 'rgba(255,176,46,0.6)';
+    ctx.fillStyle = f.colour;
+    ctx.shadowColor = f.colour;
     ctx.shadowBlur = 10;
-    ctx.fillText(`COMBO ×${g.mult}`, cx, y);
+    ctx.fillText(f.text, 0, 0);
     ctx.restore();
-    const barW = 120;
-    const frac = (g.streak % CFG.MULT_STEP) / CFG.MULT_STEP;
-    ctx.fillStyle = 'rgba(255,255,255,0.18)';
-    rr(ctx, cx - barW / 2, y + 8, barW, 6, 3);
-    ctx.fill();
-    ctx.fillStyle = g.mult >= 5 ? '#ffd94a' : '#ffb02e';
-    rr(ctx, cx - barW / 2, y + 8, barW * frac, 6, 3);
-    ctx.fill();
   }
+}
 
-  // Lives as hearts, top-left.
-  for (let i = 0; i < CFG.LIVES; i++) {
-    const x = 44 + i * 40;
-    if (i < g.lives) {
-      ctx.save();
-      ctx.shadowColor = 'rgba(255,63,120,0.7)';
-      ctx.shadowBlur = 12;
-      heart(ctx, x, 44, 17, '#ff4d7d');
-      ctx.restore();
-    } else {
-      heart(ctx, x, 44, 17, 'rgba(255,255,255,0.14)');
-    }
-  }
-
-  // Wave badge and caught count, top-right.
-  ctx.save();
-  ctx.textAlign = 'right';
-  ctx.font = '800 24px Arial, sans-serif';
-  ctx.fillStyle = '#ffffff';
-  ctx.shadowColor = 'rgba(168,110,255,0.6)';
-  ctx.shadowBlur = 10;
-  ctx.fillText(`WAVE ${g.wave}`, CFG.VIEW_W - 28, 46);
-  ctx.restore();
-  ctx.save();
-  ctx.textAlign = 'right';
-  ctx.font = '600 15px Arial, sans-serif';
-  ctx.fillStyle = 'rgba(219,234,254,0.8)';
-  ctx.fillText(`${g.caught} caught · streak ${g.streak}`, CFG.VIEW_W - 28, 70);
-  ctx.restore();
-
-  // Mute state, bottom-right.
-  ctx.save();
-  ctx.textAlign = 'right';
-  ctx.font = '600 14px Arial, sans-serif';
-  ctx.fillStyle = g.muted ? '#ffb02e' : 'rgba(219,234,254,0.5)';
-  ctx.fillText(g.muted ? 'MUTED  (M)' : 'M — mute', CFG.VIEW_W - 24, CFG.VIEW_H - 18);
-  ctx.restore();
-
-  // Hint line in the first seconds of play.
-  if (g.state === 'playing' && g.hintT > 0) {
-    ctx.save();
-    ctx.globalAlpha = Math.min(1, g.hintT);
-    ctx.textAlign = 'center';
-    ctx.font = '700 20px Arial, sans-serif';
-    ctx.fillStyle = '#e0f2fe';
-    ctx.shadowColor = 'rgba(37,213,242,0.7)';
+function drawToasts(ctx, game) {
+  ctx.textAlign = 'center';
+  game.toasts.forEach((t, i) => {
+    const a = Math.max(0, 1 - t.life / t.maxLife);
+    ctx.globalAlpha = a;
+    ctx.font = 'bold 26px sans-serif';
+    ctx.fillStyle = '#ffffff';
+    ctx.shadowColor = '#7c3aed';
     ctx.shadowBlur = 12;
-    ctx.fillText('Catch the colour you are — SPACE changes colour', CFG.VIEW_W / 2, 168);
-    ctx.restore();
-  }
-
-  // Red flash on a lost life.
-  if (g.flash > 0) {
-    ctx.fillStyle = `rgba(255,40,60,${g.flash * 0.22})`;
-    ctx.fillRect(0, 0, CFG.VIEW_W, CFG.VIEW_H);
-  }
-}
-
-// ---------------------------------------------------------------- screens
-
-function glassPanel(ctx, x, y, w, h) {
-  ctx.save();
-  ctx.fillStyle = 'rgba(16,8,38,0.82)';
-  ctx.shadowColor = 'rgba(0,0,0,0.5)';
-  ctx.shadowBlur = 30;
-  rr(ctx, x, y, w, h, 22);
-  ctx.fill();
-  ctx.restore();
-  ctx.strokeStyle = 'rgba(168,110,255,0.45)';
-  ctx.lineWidth = 1.5;
-  rr(ctx, x, y, w, h, 22);
-  ctx.stroke();
-}
-
-export function drawTitle(ctx, g) {
-  // Title with a three-colour gradient and glow.
-  ctx.save();
-  ctx.textAlign = 'center';
-  const grad = ctx.createLinearGradient(340, 0, 940, 0);
-  grad.addColorStop(0, '#25d5f2');
-  grad.addColorStop(0.5, '#ff3fd4');
-  grad.addColorStop(1, '#ffb02e');
-  ctx.font = '900 96px Arial, sans-serif';
-  ctx.shadowColor = 'rgba(255,63,212,0.55)';
-  ctx.shadowBlur = 34;
-  ctx.fillStyle = grad;
-  ctx.fillText('PRISM FALL', CFG.VIEW_W / 2, 168);
-  ctx.restore();
-
-  ctx.save();
-  ctx.textAlign = 'center';
-  ctx.font = '700 24px Arial, sans-serif';
-  ctx.fillStyle = '#e0f2fe';
-  ctx.fillText('Catch the colour you are. Dodge the rest.', CFG.VIEW_W / 2, 208);
-  ctx.restore();
-
-  // Rule card.
-  const px = 390;
-  const py = 248;
-  const pw = 500;
-  const ph = 218;
-  glassPanel(ctx, px, py, pw, ph);
-  ctx.save();
-  ctx.textAlign = 'left';
-  ctx.font = '700 19px Arial, sans-serif';
-  const rows = [
-    { dot: '#25d5f2', text: 'Catch the shard that matches your prism  ·  +10 × combo' },
-    { dot: '#ffd94a', text: 'Gold is always safe  ·  +50 × combo, but it dives fast' },
-    { dot: '#a86eff', text: 'Void shards are never safe  ·  catching one costs a life' },
-    { dot: '#ff4d7d', text: 'A matching shard that hits the floor costs a life too' },
-  ];
-  rows.forEach((r, i) => {
-    const y = py + 40 + i * 42;
-    ctx.fillStyle = r.dot;
-    ctx.beginPath();
-    ctx.arc(px + 30, y - 6, 8, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#e5e7eb';
-    ctx.fillText(r.text, px + 52, y);
+    ctx.fillText(t.text, CFG.viewW / 2, 150 + i * 34);
   });
-  ctx.restore();
-
-  // Controls.
-  ctx.save();
-  ctx.textAlign = 'center';
-  ctx.font = '600 17px Arial, sans-serif';
-  ctx.fillStyle = 'rgba(219,234,254,0.85)';
-  ctx.fillText('← →  or  A D  move      SPACE or CLICK  change colour      P  pause      M  mute', CFG.VIEW_W / 2, 512);
-  ctx.restore();
-
-  // Best score.
-  if (g.best > 0) {
-    ctx.save();
-    ctx.textAlign = 'center';
-    ctx.font = '800 20px Arial, sans-serif';
-    ctx.fillStyle = '#ffd94a';
-    ctx.fillText(`BEST  ${g.best}`, CFG.VIEW_W / 2, 552);
-    ctx.restore();
-  }
-
-  // Pulsing start prompt.
-  const pulse = 0.65 + 0.35 * Math.sin(g.time * 3.2);
-  ctx.save();
-  ctx.globalAlpha = pulse;
-  ctx.textAlign = 'center';
-  ctx.font = '800 26px Arial, sans-serif';
-  ctx.fillStyle = '#ffffff';
-  ctx.shadowColor = 'rgba(255,255,255,0.7)';
-  ctx.shadowBlur = 14;
-  ctx.fillText('ENTER  or  CLICK  to start', CFG.VIEW_W / 2, 622);
-  ctx.restore();
-}
-
-export function drawPause(ctx, g) {
-  ctx.fillStyle = 'rgba(10,5,26,0.55)';
-  ctx.fillRect(0, 0, CFG.VIEW_W, CFG.VIEW_H);
-  ctx.save();
-  ctx.textAlign = 'center';
-  ctx.font = '900 64px Arial, sans-serif';
-  ctx.fillStyle = '#ffffff';
-  ctx.shadowColor = 'rgba(168,110,255,0.7)';
-  ctx.shadowBlur = 24;
-  ctx.fillText('PAUSED', CFG.VIEW_W / 2, 380);
-  ctx.font = '600 20px Arial, sans-serif';
+  ctx.globalAlpha = 1;
   ctx.shadowBlur = 0;
-  ctx.fillStyle = '#dbeafe';
-  ctx.fillText('Press P to resume', CFG.VIEW_W / 2, 428);
+}
+
+function drawBanner(ctx, game) {
+  const b = game.banner;
+  if (!b) return;
+  const p = b.life / b.maxLife;
+  const a = p < 0.15 ? p / 0.15 : p > 0.7 ? (1 - p) / 0.3 : 1;
+  const scale = 1 + 0.35 * Math.max(0, 1 - b.life * 4);
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, a);
+  ctx.translate(CFG.viewW / 2, 330);
+  ctx.scale(scale, scale);
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 84px sans-serif';
+  ctx.fillStyle = '#ffffff';
+  ctx.shadowColor = '#7c3aed';
+  ctx.shadowBlur = 28;
+  ctx.fillText(b.text, 0, 0);
+  ctx.font = 'bold 30px sans-serif';
+  ctx.shadowBlur = 12;
+  ctx.fillStyle = '#c4b5fd';
+  ctx.fillText(b.sub, 0, 44);
   ctx.restore();
 }
 
-export function drawGameOver(ctx, g) {
-  ctx.fillStyle = 'rgba(10,5,26,0.55)';
-  ctx.fillRect(0, 0, CFG.VIEW_W, CFG.VIEW_H);
-  const px = 340;
-  const py = 168;
-  const pw = 600;
-  const ph = 440;
-  glassPanel(ctx, px, py, pw, ph);
-
+function drawDeathBanner(ctx, game) {
+  const b = game.deathBanner;
+  if (!b) return;
+  const a = Math.max(0, 1 - b.life / b.maxLife);
   ctx.save();
+  ctx.globalAlpha = a;
   ctx.textAlign = 'center';
-  ctx.font = '900 64px Arial, sans-serif';
-  ctx.fillStyle = '#ff4d6d';
-  ctx.shadowColor = 'rgba(255,40,60,0.6)';
-  ctx.shadowBlur = 22;
-  ctx.fillText('GAME OVER', CFG.VIEW_W / 2, py + 82);
+  ctx.font = 'bold 44px sans-serif';
+  ctx.fillStyle = '#ff5d5d';
+  ctx.shadowColor = '#ff0000';
+  ctx.shadowBlur = 18;
+  ctx.fillText(b.text, game.prism.x, CFG.prismY - 70);
   ctx.restore();
+}
 
-  ctx.save();
+function drawHUD(ctx, game) {
+  ctx.textAlign = 'left';
+  // Hearts, top-left.
+  for (let i = 0; i < CFG.lives; i++) {
+    const x = 36 + i * 36;
+    const y = 36;
+    ctx.fillStyle = i < game.lives ? '#ff4d6d' : 'rgba(255,255,255,0.15)';
+    ctx.beginPath();
+    ctx.arc(x - 6, y - 3, 8, 0, Math.PI * 2);
+    ctx.arc(x + 6, y - 3, 8, 0, Math.PI * 2);
+    ctx.moveTo(x - 13, y);
+    ctx.lineTo(x, y + 12);
+    ctx.lineTo(x + 13, y);
+    ctx.fill();
+  }
+  // Score, big across the top centre.
   ctx.textAlign = 'center';
-  ctx.font = '600 16px Arial, sans-serif';
-  ctx.fillStyle = 'rgba(219,234,254,0.8)';
-  ctx.fillText('FINAL SCORE', CFG.VIEW_W / 2, py + 128);
-  ctx.font = '900 72px Arial, sans-serif';
+  ctx.font = 'bold 56px sans-serif';
   ctx.fillStyle = '#ffffff';
-  ctx.shadowColor = 'rgba(255,255,255,0.5)';
-  ctx.shadowBlur = 20;
-  ctx.fillText(String(g.score), CFG.VIEW_W / 2, py + 200);
-  ctx.restore();
+  ctx.shadowColor = '#7c3aed';
+  ctx.shadowBlur = 16;
+  ctx.fillText(String(game.score), CFG.viewW / 2, 62);
+  ctx.shadowBlur = 0;
+  // Combo multiplier and progress bar under the score.
+  if (game.mult > 1) {
+    ctx.font = 'bold 26px sans-serif';
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillText(`COMBO ×${game.mult}`, CFG.viewW / 2, 96);
+    const pw = 120;
+    const px = CFG.viewW / 2 - pw / 2;
+    ctx.fillStyle = 'rgba(255,255,255,0.2)';
+    ctx.fillRect(px, 104, pw, 5);
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(px, 104, pw * ((game.streak % CFG.comboStep) / CFG.comboStep), 5);
+  }
+  // Wave and caught count, top-right.
+  ctx.textAlign = 'right';
+  ctx.font = 'bold 24px sans-serif';
+  ctx.fillStyle = '#e9d5ff';
+  ctx.fillText(`WAVE ${game.wave}`, CFG.viewW - 28, 40);
+  ctx.font = '20px sans-serif';
+  ctx.fillStyle = '#a78bfa';
+  ctx.fillText(`${game.caught} caught`, CFG.viewW - 28, 68);
+  // Mute state, bottom-right.
+  ctx.font = '16px sans-serif';
+  ctx.fillStyle = 'rgba(255,255,255,0.45)';
+  ctx.fillText(game.muted ? 'MUTED (M)' : 'M — mute', CFG.viewW - 28, CFG.viewH - 18);
+  // Hint line in the first seconds of play.
+  if (game.hintT > 0 && game.state === 'play') {
+    ctx.textAlign = 'center';
+    ctx.font = '22px sans-serif';
+    ctx.fillStyle = `rgba(255,255,255,${Math.min(1, game.hintT)})`;
+    ctx.fillText('Catch the colour you are — SPACE or click to change colour', CFG.viewW / 2, 700);
+  }
+}
 
-  // Run statistics.
-  ctx.save();
+function drawTitle(ctx, game) {
   ctx.textAlign = 'center';
-  ctx.font = '600 18px Arial, sans-serif';
-  ctx.fillStyle = '#e5e7eb';
-  ctx.fillText(
-    `Wave ${g.wave}   ·   ${g.caught} caught   ·   best combo ×${g.bestMult}   ·   ${g.closeCatches} close`,
-    CFG.VIEW_W / 2,
-    py + 246,
-  );
-  ctx.restore();
-
-  ctx.save();
-  ctx.textAlign = 'center';
-  ctx.font = '700 20px Arial, sans-serif';
-  ctx.fillStyle = '#ffb02e';
-  ctx.fillText(`BEST  ${Math.max(g.best, g.score)}`, CFG.VIEW_W / 2, py + 286);
-  ctx.restore();
-
-  ctx.save();
-  ctx.textAlign = 'center';
-  ctx.font = '700 19px Arial, sans-serif';
-  ctx.fillStyle = '#ff8fa3';
-  ctx.fillText(g.lastDeathReason || '', CFG.VIEW_W / 2, py + 330);
-  ctx.restore();
-
-  const pulse = 0.65 + 0.35 * Math.sin(g.time * 3.2);
-  ctx.save();
+  const grad = ctx.createLinearGradient(430, 0, 850, 0);
+  grad.addColorStop(0, '#22e6ff');
+  grad.addColorStop(0.5, '#ff3fd8');
+  grad.addColorStop(1, '#ffb020');
+  ctx.font = 'bold 96px sans-serif';
+  ctx.fillStyle = grad;
+  ctx.shadowColor = '#7c3aed';
+  ctx.shadowBlur = 30;
+  ctx.fillText('PRISM FALL', CFG.viewW / 2, 240);
+  ctx.shadowBlur = 0;
+  ctx.font = '26px sans-serif';
+  ctx.fillStyle = '#e9d5ff';
+  ctx.fillText('Catch the colour you are — dodge the rest.', CFG.viewW / 2, 300);
+  ctx.font = '20px sans-serif';
+  ctx.fillStyle = '#c4b5fd';
+  ctx.fillText('← → or A / D to move · mouse to glide · SPACE or click to change colour', CFG.viewW / 2, 350);
+  ctx.fillText('Gold shards are worth 50, any colour · void shards always cost a life', CFG.viewW / 2, 382);
+  ctx.fillText('P pauses · M mutes', CFG.viewW / 2, 414);
+  if (game.best > 0) {
+    ctx.font = 'bold 24px sans-serif';
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillText(`BEST ${game.best}`, CFG.viewW / 2, 462);
+  }
+  const pulse = 0.55 + 0.45 * Math.sin(game.animTime * 3);
   ctx.globalAlpha = pulse;
-  ctx.textAlign = 'center';
-  ctx.font = '800 22px Arial, sans-serif';
+  ctx.font = 'bold 30px sans-serif';
   ctx.fillStyle = '#ffffff';
-  ctx.fillText('Press R to play again — instant restart', CFG.VIEW_W / 2, py + 386);
-  ctx.restore();
+  ctx.fillText('ENTER or CLICK to start', CFG.viewW / 2, 540);
+  ctx.globalAlpha = 1;
 }
 
-// Draw one frame. Shake is applied to the world layer only.
-export function drawAll(ctx, g) {
-  ctx.save();
-  if (g.shakeT > 0) {
-    const m = g.shakeT * 14;
-    ctx.translate((Math.random() - 0.5) * m, (Math.random() - 0.5) * m);
+function drawPause(ctx) {
+  ctx.fillStyle = 'rgba(5,2,20,0.55)';
+  ctx.fillRect(0, 0, CFG.viewW, CFG.viewH);
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 64px sans-serif';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText('PAUSED', CFG.viewW / 2, 380);
+  ctx.font = '24px sans-serif';
+  ctx.fillStyle = '#c4b5fd';
+  ctx.fillText('Press P to resume', CFG.viewW / 2, 430);
+}
+
+function drawGameOver(ctx, game) {
+  ctx.fillStyle = 'rgba(5,2,20,0.62)';
+  ctx.fillRect(0, 0, CFG.viewW, CFG.viewH);
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 84px sans-serif';
+  ctx.fillStyle = '#ff4d4d';
+  ctx.shadowColor = '#ff0000';
+  ctx.shadowBlur = 24;
+  ctx.fillText('GAME OVER', CFG.viewW / 2, 260);
+  ctx.shadowBlur = 0;
+  ctx.font = '24px sans-serif';
+  ctx.fillStyle = '#c4b5fd';
+  ctx.fillText('FINAL SCORE', CFG.viewW / 2, 320);
+  ctx.font = 'bold 72px sans-serif';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(String(game.score), CFG.viewW / 2, 400);
+  const s = game.finalStats || { wave: game.wave, caught: game.caught, bestCombo: game.bestCombo, close: game.closeCount };
+  ctx.font = '22px sans-serif';
+  ctx.fillStyle = '#e9d5ff';
+  ctx.fillText(`Wave ${s.wave} · ${s.caught} caught · best combo ×${s.bestCombo} · ${s.close} close catches`, CFG.viewW / 2, 452);
+  ctx.fillText(`Best ${game.best} · ${game.finalReason || ''}`, CFG.viewW / 2, 486);
+  const pulse = 0.55 + 0.45 * Math.sin(game.animTime * 3);
+  ctx.globalAlpha = pulse;
+  ctx.font = 'bold 28px sans-serif';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText('Press R to play again — instant restart', CFG.viewW / 2, 550);
+  ctx.globalAlpha = 1;
+}
+
+export function render(ctx, game) {
+  const W = CFG.viewW;
+  const H = CFG.viewH;
+  ctx.clearRect(0, 0, W, H);
+  drawBackground(ctx, game);
+  drawFloor(ctx);
+
+  const state = game.state;
+  if (state === 'title') {
+    drawTitle(ctx, game);
+    return;
   }
-  drawBackground(ctx, g);
-  if (g.state === 'title') {
-    drawTitle(ctx, g);
-  } else {
-    drawShards(ctx, g);
-    drawPrism(ctx, g);
-    drawParticles(ctx, g);
-    drawFloaters(ctx, g);
-    drawToasts(ctx, g);
-    drawHUD(ctx, g);
-    if (g.state === 'paused') drawPause(ctx, g);
-    if (g.state === 'over') drawGameOver(ctx, g);
-  }
-  ctx.restore();
+
+  // Play, pause, shot and over all draw the field.
+  for (const s of game.world.shards) drawShard(ctx, s, game.animTime);
+  drawPrism(ctx, game);
+  drawParticles(ctx, game);
+  drawFloats(ctx, game);
+  drawToasts(ctx, game);
+  drawBanner(ctx, game);
+  drawDeathBanner(ctx, game);
+  if (state !== 'over' && !game.shotOver) drawHUD(ctx, game);
+  if (state === 'pause') drawPause(ctx);
+  if (state === 'over' || game.shotOver) drawGameOver(ctx, game);
 }
