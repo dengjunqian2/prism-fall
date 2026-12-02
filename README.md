@@ -1,3 +1,8 @@
+[![make.fun](https://make.fun/badge/best-arcade-game-20261201-2000.svg)](https://make.fun/bounty/best-arcade-game-20261201-2000)
+[![rank](https://make.fun/badge/best-arcade-game-20261201-2000/dengjunqian2/prism-fall/rank.svg)](https://make.fun/bounty/best-arcade-game-20261201-2000)
+[![reward](https://make.fun/badge/best-arcade-game-20261201-2000/reward.svg)](https://make.fun/bounty/best-arcade-game-20261201-2000)
+[![reward](https://make.fun/badge/best-arcade-game-20261201-2000/dengjunqian2/prism-fall/reward.svg)](https://make.fun/bounty/best-arcade-game-20261201-2000)
+
 # Prism Fall
 
 A colour-matching arcade catcher on one screen. You are a glowing prism
@@ -8,15 +13,15 @@ four colours: cyan, magenta, amber and lime.
 
 - A matching shard scores 10 points times the combo multiplier.
 - A gold shard is rare, dives fast, and is worth 50 points times the
-  multiplier no matter what colour you are.
+multiplier no matter what colour you are.
 - A void shard must always be dodged: catching one costs a life.
 - Catching the wrong colour costs a life; a matching shard that reaches
-  the floor costs a life too.
+the floor costs a life too.
 - Three lives. Every third straight catch raises the multiplier, up to ×5.
 - Catching low over the floor pays a CLOSE bonus; catching dead centre
-  pays a PERFECT bonus. Every 20 catches the wave rises and the fall gets
-  faster. About every nine seconds a stream of five same-colour shards
-  falls in a line.
+pays a PERFECT bonus. Every 20 catches the wave rises and the fall gets
+faster. About every nine seconds a stream of five same-colour shards
+falls in a line.
 
 ## How to run
 
