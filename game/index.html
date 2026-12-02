@@ -1,36 +1,18 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Prism Fall — a colour-matching arcade catcher</title>
+<meta charset="utf-8">
+<title>Prism Fall</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
 <style>
-  html, body {
-    margin: 0;
-    padding: 0;
-    background: #0d0620;
-    min-height: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-family: Arial, sans-serif;
-  }
-  canvas {
-    display: block;
-    width: min(100vw, 1280px);
-    height: auto;
-    max-height: 100vh;
-    background: #12082e;
-    border-radius: 6px;
-    box-shadow: 0 0 60px rgba(120, 80, 255, 0.35);
-  }
+  html, body { margin: 0; padding: 0; background: #07031a; height: 100%; }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas { display: block; width: 1280px; height: 800px; background: #0b0626; }
 </style>
 </head>
 <body>
 <canvas id="game" width="1280" height="800"></canvas>
-<script type="module">
-  import { boot } from './src/main.js';
-  boot(document.getElementById('game'));
-</script>
+<script type="module" src="./src/main.js"></script>
 </body>
 </html>
