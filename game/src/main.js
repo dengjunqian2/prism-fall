@@ -1,363 +1,396 @@
-// Boot and the one loop: input is read every frame, the world advances in
-// fixed 1/60 s steps (several in a slow frame, none in a fast one), and the
-// renderer paints what is there. The game moves between four screens:
-// title, play, paused and game over.
-//
-// ?seed=N fixes the falling pattern. ?shot=cover|combo|danger|over (with
-// &seed=7) stages that scene instead of running the loop, paints it twice
-// and sets window.__shotReady for a screenshot. ?debug=1 exposes
-// window.__prism, a handle the play-tests drive.
-import { BEST_KEY, FIELD, LIVES, PRISM, STEP } from './config.js';
-import { createRandom } from './random.js';
-import { createWorld, KIND_GOLD, KIND_NORMAL, KIND_VOID, REASON_MISSED, REASON_VOID } from './world.js';
-import {
-  ACTION_CONFIRM, ACTION_CYCLE, ACTION_MUTE, ACTION_PAUSE, ACTION_RESTART, createInput,
-} from './input.js';
-import { createAudio } from './audio.js';
-import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
-import { stageShot } from './shots.js';
+// Prism Fall — the game object: title, play, pause and game-over states,
+// the loop, scoring, lives, combo, waves, grace period, particles,
+// floating texts, toasts, starfield setup, and the start/restart paths.
+import { CFG } from './config.js';
+import { RNG } from './random.js';
+import { Input } from './input.js';
+import { SoundBank } from './audio.js';
+import { World } from './world.js';
+import { drawAll } from './render.js';
+import { buildShot } from './shots.js';
 
-/** The longest frame the loop catches up on; a longer stall (a hidden tab) is dropped, not replayed. */
-const MAX_FRAME = 0.25;
-/** Seconds the hint line shows at the start of a run. */
-const HINT_SECONDS = 5;
-/** Frozen frames after a life is lost, in seconds. */
-const HIT_STOP = 0.12;
-/** How long the red flash and the screen shake last after a life is lost. */
-const FLASH_SECONDS = 0.35;
-const SHAKE_SECONDS = 0.3;
+const BEST_KEY = 'prismfall-best';
 
-const params = new URLSearchParams(window.location.search);
-const shot = params.get('shot');
-const debug = params.get('debug') === '1';
-const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
-const seed = Number.isInteger(seedParam) ? seedParam : Math.floor(Math.random() * 4294967296);
-
-const canvas = document.getElementById('game');
-const status = document.getElementById('status');
-const world = createWorld(createRandom(seed));
-const renderer = createRenderer(canvas);
-const audio = createAudio();
-
-function readBest() {
+function loadBest() {
   try {
-    return Number.parseInt(window.localStorage.getItem(BEST_KEY) ?? '0', 10) || 0;
-  } catch {
+    return Number(window.localStorage.getItem(BEST_KEY) || 0) || 0;
+  } catch (e) {
     return 0;
   }
 }
 
-function saveBest(value) {
+function saveBest(v) {
   try {
-    window.localStorage.setItem(BEST_KEY, String(value));
-  } catch {
-    // Storage can be off (private windows): the best score then lasts this visit only.
+    window.localStorage.setItem(BEST_KEY, String(v));
+  } catch (e) {
+    /* storage unavailable */
   }
 }
 
-function runShot(name) {
-  const scene = stageShot(name, world);
-  let painted = 0;
-  function paint() {
-    renderer.draw(scene.frame);
-    painted += 1;
-    if (painted < 2) requestAnimationFrame(paint);
-    else window.__shotReady = true;
-  }
-  requestAnimationFrame(paint);
-}
-
-function runGame() {
-  const input = createInput(canvas);
-  let screen = SCREEN_TITLE;
-  let best = readBest();
-  let accumulator = 0;
-  let last = performance.now();
-  let time = 0;
-  let hitStop = 0;
-  let flash = 0;
-  let shake = 0;
-  let hintTimer = 0;
-  let runTime = 0;
-
-  // Effects state, handed to the renderer each frame.
-  const fx = {
-    particles: [],
-    floats: [],
-    toasts: [],
-    stars: [],
-    shootingStars: [],
-    trail: [],
-    shootTimer: 4,
-  };
-
-  // The starfield: about 130 stars in three parallax layers, twinkling.
-  const starRandom = createRandom(20261202);
-  for (let i = 0; i < 130; i += 1) {
-    fx.stars.push({
-      x: starRandom() * FIELD.width,
-      y: starRandom() * FIELD.height,
-      layer: Math.floor(starRandom() * 3),
-      size: 0.6 + starRandom() * 1.6,
-      phase: starRandom() * Math.PI * 2,
-      speed: 0.5 + starRandom() * 1.5,
-    });
+export class Game {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.input = new Input(canvas);
+    this.sound = new SoundBank();
+    this.rng = new RNG(20261202);
+    this.world = new World(this.rng);
+    this.state = 'title'; // title | playing | paused | over | shot
+    this.time = 0;
+    this.score = 0;
+    this.best = loadBest();
+    this.lives = CFG.LIVES;
+    this.wave = 1;
+    this.caught = 0;
+    this.streak = 0;
+    this.mult = 1;
+    this.bestMult = 1;
+    this.closeCatches = 0;
+    this.perfectCatches = 0;
+    this.graceT = 0;
+    this.hitStop = 0;
+    this.shakeT = 0;
+    this.flash = 0;
+    this.hintT = 0;
+    this.muted = false;
+    this.lastDeathReason = '';
+    this.prism = { x: CFG.VIEW_W / 2, colorIndex: 0, trail: [] };
+    this.particles = [];
+    this.floaters = [];
+    this.toasts = [];
+    this.stars = this._makeStars();
+    this.meteors = [];
+    this.meteorT = 3;
+    this._last = 0;
+    this._raf = 0;
   }
 
-  // Screen readers (and anyone watching the page's text) hear the screen changes and each hit.
-  function announce(message) {
-    status.textContent = message;
+  _makeStars() {
+    const rng = new RNG(7);
+    const stars = [];
+    for (let i = 0; i < CFG.STAR_COUNT; i++) {
+      const layer = i % 3;
+      stars.push({
+        x: rng.range(0, CFG.VIEW_W),
+        y: rng.range(0, CFG.VIEW_H),
+        r: [0.7, 1.2, 1.9][layer],
+        a: [0.5, 0.7, 1][layer],
+        tw: rng.range(0.8, 2.4),
+        phase: rng.range(0, Math.PI * 2),
+        warm: rng.chance(0.25),
+      });
+    }
+    return stars;
   }
 
-  function burst(x, y, colour, count, speed, big = false) {
-    for (let i = 0; i < count; i += 1) {
-      const angle = Math.random() * Math.PI * 2;
-      const v = speed * (0.35 + Math.random() * 0.85) * (big ? 1.5 : 1);
-      fx.particles.push({
-        x, y,
-        vx: Math.cos(angle) * v,
-        vy: Math.sin(angle) * v - 40,
-        life: 0.55 + Math.random() * 0.35,
+  reset() {
+    this.world.reset();
+    this.score = 0;
+    this.lives = CFG.LIVES;
+    this.wave = 1;
+    this.caught = 0;
+    this.streak = 0;
+    this.mult = 1;
+    this.bestMult = 1;
+    this.closeCatches = 0;
+    this.perfectCatches = 0;
+    this.graceT = 0;
+    this.hitStop = 0;
+    this.shakeT = 0;
+    this.flash = 0;
+    this.hintT = 5;
+    this.lastDeathReason = '';
+    this.prism = { x: CFG.VIEW_W / 2, colorIndex: 0, trail: [] };
+    this.particles = [];
+    this.floaters = [];
+    this.toasts = [];
+    this.world.wave = 1;
+  }
+
+  start() {
+    this.reset();
+    this.state = 'playing';
+    this.sound.unlock();
+    this.sound.startJingle();
+    this.sound.startPad();
+    this.sound.setWave(1);
+  }
+
+  gameOver(reason) {
+    this.state = 'over';
+    this.lastDeathReason = reason;
+    if (this.score > this.best) {
+      this.best = this.score;
+      saveBest(this.best);
+    }
+    this.sound.gameOver();
+    this.sound.stopPad();
+  }
+
+  loseLife(reason) {
+    if (this.state !== 'playing' || this.graceT > 0) return;
+    this.lives -= 1;
+    this.streak = 0;
+    this.mult = 1;
+    this.graceT = CFG.GRACE_SEC;
+    this.hitStop = CFG.HIT_STOP_FRAMES;
+    this.shakeT = 0.35;
+    this.flash = 1;
+    this.addFloater(this.prism.x, CFG.PRISM_CY - 60, reason, '#ff8fa3', 30);
+    this.burst(this.prism.x, CFG.PRISM_CY, '#ff4d6d', 22, 260);
+    if (reason === 'MISSED') this.sound.missThud();
+    else this.sound.wrongBuzz();
+    if (this.lives <= 0) this.gameOver(reason === 'MISSED' ? 'MISSED!' : `${reason}!`);
+  }
+
+  burst(x, y, color, n, speed) {
+    for (let i = 0; i < n; i++) {
+      const a = this.rng.range(0, Math.PI * 2);
+      const v = this.rng.range(speed * 0.3, speed);
+      this.particles.push({
+        x,
+        y,
+        vx: Math.cos(a) * v,
+        vy: Math.sin(a) * v - 60,
+        life: this.rng.range(0.4, 0.9),
         maxLife: 0.9,
-        colour,
-        size: (big ? 5 : 3.5) + Math.random() * 2.5,
+        color,
+        size: this.rng.range(2, 5),
       });
     }
   }
 
-  function floatText(x, y, text, colour, big = false) {
-    fx.floats.push({ x, y, text, colour, life: 1.1, big });
+  addFloater(x, y, text, color, size) {
+    this.floaters.push({ x, y, text, color, life: 1.1, maxLife: 1.1, size });
   }
 
-  function toast(text, colour) {
-    fx.toasts.push({ text, colour: colour ?? '#f4f1ff', life: 1.8 });
+  addToast(text, sub) {
+    this.toasts.push({ text, sub: sub || '', y: 210, life: 2.2, maxLife: 2.2 });
   }
 
-  function handleEvents(events) {
-    for (const event of events) {
-      if (event.type === 'catch') {
-        const colour = event.kind === KIND_GOLD
-          ? '#ffd700'
-          : event.kind === KIND_VOID ? '#a78bfa' : null;
-        const shardColour = colour ?? ['#22d3ee', '#f472b6', '#fbbf24', '#a3e635'][event.colourIndex];
-        burst(event.x, event.y, shardColour, event.kind === KIND_GOLD ? 26 : 12, 190, event.kind === KIND_GOLD);
-        if (event.kind === KIND_GOLD) {
-          audio.gold();
-          floatText(event.x, event.y - 18, `+${event.points}`, '#ffd700', true);
-        } else {
-          audio.catch(world.state.streak);
-          floatText(event.x, event.y - 18, `+${event.points}`, shardColour);
-        }
-        if (event.close) floatText(event.x, event.y - 44, 'CLOSE', '#f4f1ff');
-        if (event.perfect) floatText(event.x, event.y - 44, 'PERFECT', '#ffd700', true);
-        if (event.kind === KIND_NORMAL && world.state.multiplier >= 3 && world.state.streak % 3 === 0) {
-          if (world.state.multiplier === 3 || world.state.multiplier === 5) {
-            toast(`COMBO ×${world.state.multiplier}!`, '#ffd700');
-          }
-        }
-      } else if (event.type === 'life') {
-        flash = FLASH_SECONDS;
-        shake = SHAKE_SECONDS;
-        hitStop = HIT_STOP;
-        if (event.reason === REASON_MISSED) audio.miss();
-        else audio.buzz();
-        floatText(world.prismCentreX(), PRISM.centreY - 44, event.reason, '#fb7185', true);
-        burst(world.prismCentreX(), PRISM.centreY, '#fb7185', 16, 220);
-        announce(`${event.reason}. ${world.state.lives} ${world.state.lives === 1 ? 'life' : 'lives'} left.`);
-      } else if (event.type === 'wave') {
-        audio.wave();
-        audio.setWave(event.wave);
-        toast(`WAVE ${event.wave} — faster!`, '#f4f1ff');
-        for (let i = 0; i < 14; i += 1) {
-          burst(120 + Math.random() * (FIELD.width - 240), 120 + Math.random() * 200, '#a78bfa', 1, 120);
-        }
-        announce(`Wave ${event.wave}.`);
-      } else if (event.type === 'over') {
-        audio.over();
-        screen = SCREEN_OVER;
-        if (world.state.score > best) {
-          best = world.state.score;
-          saveBest(best);
-        }
-        announce(`Game over. Score ${world.state.score}. Best ${best}.`);
-      }
-    }
+  cycleColor() {
+    this.prism.colorIndex = (this.prism.colorIndex + 1) % CFG.COLORS.length;
+    this.sound.cycleClick();
   }
 
-  function startGame() {
-    world.reset();
-    fx.particles.length = 0;
-    fx.floats.length = 0;
-    fx.toasts.length = 0;
-    fx.trail.length = 0;
-    accumulator = 0;
-    hitStop = 0;
-    flash = 0;
-    shake = 0;
-    hintTimer = HINT_SECONDS;
-    runTime = 0;
-    screen = SCREEN_PLAY;
-    audio.ensure();
-    audio.start();
-    audio.setWave(1);
-    announce(`Playing. ${LIVES} lives. Catch the colour you are.`);
-  }
-
-  function handleActions() {
-    const actions = input.takeActions();
-    if (actions === 0) return;
-    audio.ensure();
-    if (actions & ACTION_MUTE) {
-      const muted = audio.toggleMute();
-      announce(muted ? 'Muted.' : 'Sound on.');
-    }
-    if (screen === SCREEN_TITLE) {
-      if (actions & ACTION_CONFIRM) startGame();
-    } else if (screen === SCREEN_PLAY) {
-      if (actions & ACTION_CYCLE) {
-        world.cycleColour();
-        audio.cycle();
-      } else if (actions & ACTION_PAUSE) {
-        screen = SCREEN_PAUSED;
-        announce('Paused.');
-      }
-    } else if (screen === SCREEN_PAUSED) {
-      if (actions & (ACTION_PAUSE | ACTION_CONFIRM)) {
-        screen = SCREEN_PLAY;
-        announce('Playing.');
-      }
-    } else if (screen === SCREEN_OVER) {
-      if (actions & (ACTION_RESTART | ACTION_CONFIRM)) startGame();
-    }
-  }
-
-  function stepWorld(dt) {
-    if (screen === SCREEN_TITLE) {
-      world.step(dt, 0, null, true);
+  _resolveCatch(ev) {
+    const s = ev.shard;
+    const color = CFG.COLORS[this.prism.colorIndex];
+    if (s.kind === 'gold') {
+      this._scoreCatch(s, CFG.GOLD_POINTS, ev.dx, CFG.GOLD.main);
+      this.sound.goldChime();
+      this.burst(s.x, s.y, CFG.GOLD.main, 34, 420);
+      this.flash = Math.max(this.flash, 0.4);
       return;
     }
-    if (screen !== SCREEN_PLAY) return;
-    const pointerClientX = input.pointer();
-    const pointerX = pointerClientX === null ? null : renderer.toFieldX(pointerClientX);
-    const events = world.step(dt, input.direction(), pointerX, false);
-    handleEvents(events);
-  }
-
-  function updateFx(dt) {
-    for (let i = fx.particles.length - 1; i >= 0; i -= 1) {
-      const p = fx.particles[i];
-      p.life -= dt;
-      if (p.life <= 0) {
-        fx.particles.splice(i, 1);
-        continue;
-      }
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.vy += 260 * dt;
+    if (s.kind === 'void') {
+      this.loseLife('VOID SHARD');
+      return;
     }
-    for (let i = fx.floats.length - 1; i >= 0; i -= 1) {
-      const f = fx.floats[i];
-      f.life -= dt;
-      f.y -= 42 * dt;
-      if (f.life <= 0) fx.floats.splice(i, 1);
-    }
-    for (let i = fx.toasts.length - 1; i >= 0; i -= 1) {
-      const t = fx.toasts[i];
-      t.life -= dt;
-      if (t.life <= 0) fx.toasts.splice(i, 1);
-    }
-    // The prism's glowing trail: a fading record of where it has been.
-    if (screen === SCREEN_PLAY) {
-      fx.trail.push({ x: world.prismCentreX(), life: 0.35 });
-      if (fx.trail.length > 14) fx.trail.shift();
-    }
-    for (let i = fx.trail.length - 1; i >= 0; i -= 1) {
-      fx.trail[i].life -= dt;
-      if (fx.trail[i].life <= 0) fx.trail.splice(i, 1);
-    }
-    // A few shooting stars drift across the background.
-    fx.shootTimer -= dt;
-    if (fx.shootTimer <= 0) {
-      fx.shootingStars.push({
-        x: 200 + Math.random() * 800, y: 40 + Math.random() * 160,
-        vx: 420 + Math.random() * 200, vy: 130 + Math.random() * 60, life: 0.9,
-      });
-      fx.shootTimer = 5 + Math.random() * 6;
-    }
-    for (let i = fx.shootingStars.length - 1; i >= 0; i -= 1) {
-      const s = fx.shootingStars[i];
-      s.life -= dt;
-      s.x += s.vx * dt;
-      s.y += s.vy * dt;
-      if (s.life <= 0) fx.shootingStars.splice(i, 1);
-    }
-    if (flash > 0) flash = Math.max(0, flash - dt);
-    if (shake > 0) shake = Math.max(0, shake - dt);
-    if (hintTimer > 0) hintTimer = Math.max(0, hintTimer - dt);
-  }
-
-  function frame(now) {
-    requestAnimationFrame(frame);
-    const dt = Math.min((now - last) / 1000, MAX_FRAME);
-    last = now;
-    time += dt;
-    handleActions();
-    if (hitStop > 0) {
-      hitStop = Math.max(0, hitStop - dt);
-    } else if (screen === SCREEN_TITLE || screen === SCREEN_PLAY) {
-      accumulator += dt;
-      while (accumulator >= STEP && (screen === SCREEN_TITLE || screen === SCREEN_PLAY)) {
-        stepWorld(STEP);
-        accumulator -= STEP;
-        if (screen === SCREEN_PLAY) runTime += STEP;
-      }
+    if (s.color === this.prism.colorIndex) {
+      this._scoreCatch(s, CFG.MATCH_POINTS, ev.dx, color.main);
+      this.sound.catchBlip(this.streak);
     } else {
-      accumulator = 0;
+      this.loseLife('WRONG COLOUR');
     }
-    updateFx(dt);
-    renderer.draw({
-      state: world.state,
-      screen,
-      best,
-      time,
-      muted: audio.muted,
-      shake: shake > 0 ? shake / SHAKE_SECONDS : 0,
-      flash: flash > 0 ? flash / FLASH_SECONDS : 0,
-      hint: hintTimer > 0 && screen === SCREEN_PLAY,
-      runTime,
-      particles: fx.particles,
-      floats: fx.floats,
-      toasts: fx.toasts,
-      stars: fx.stars,
-      shootingStars: fx.shootingStars,
-      trail: fx.trail,
+  }
+
+  _scoreCatch(s, base, dx, colorMain) {
+    this.streak += 1;
+    this.mult = Math.min(CFG.MULT_MAX, 1 + Math.floor(this.streak / CFG.MULT_STEP));
+    if (this.mult > this.bestMult) {
+      this.bestMult = this.mult;
+      if (this.mult === 3) this.addToast('COMBO ×3!', 'the multiplier is climbing');
+      if (this.mult === 5) this.addToast('COMBO ×5!', 'maximum multiplier!');
+    }
+    let points = base * this.mult;
+    const close = s.y >= CFG.FLOOR_Y - CFG.CLOSE_PX;
+    const perfect = Math.abs(dx) <= CFG.PERFECT_PX;
+    if (close) {
+      points += CFG.CLOSE_BONUS;
+      this.closeCatches += 1;
+    }
+    if (perfect) {
+      points += CFG.PERFECT_BONUS;
+      this.perfectCatches += 1;
+    }
+    this.score += points;
+    this.caught += 1;
+    this.addFloater(s.x, s.y - 18, `+${points}`, '#ffffff', 24);
+    if (perfect) this.addFloater(s.x, s.y - 48, 'PERFECT', '#ffd94a', 20);
+    else if (close) this.addFloater(s.x, s.y - 48, 'CLOSE', '#ffb02e', 18);
+    this.burst(s.x, s.y, colorMain, s.kind === 'gold' ? 26 : 14, 300);
+    if (this.caught % CFG.WAVE_CATCHES === 0) {
+      this.wave += 1;
+      this.world.wave = this.wave;
+      this.addToast(`WAVE ${this.wave} — faster!`, 'shards fall quicker now');
+      this.sound.waveArpeggio();
+      this.sound.setWave(this.wave);
+      this.burst(CFG.VIEW_W / 2, 200, '#a86eff', 40, 380);
+    }
+  }
+
+  _resolveFloor(ev) {
+    const s = ev.shard;
+    if (s.kind === 'normal' && s.color === this.prism.colorIndex) {
+      this.loseLife('MISSED');
+    }
+    // Wrong-colour or void shards reaching the floor cost nothing.
+  }
+
+  _handleKeys(pressed) {
+    if (pressed.has('KeyM')) {
+      this.muted = this.sound.toggleMute();
+    }
+    if (this.state === 'title') {
+      if (pressed.has('Enter') || pressed.has('NumpadEnter') || pressed.has('MouseClick')) {
+        this.sound.unlock();
+        this.start();
+      }
+      return;
+    }
+    if (this.state === 'over') {
+      if (pressed.has('KeyR') || pressed.has('Enter') || pressed.has('MouseClick')) {
+        this.start();
+      }
+      return;
+    }
+    if (this.state === 'paused') {
+      if (pressed.has('KeyP') || pressed.has('Escape')) this.state = 'playing';
+      return;
+    }
+    if (this.state !== 'playing') return;
+    if (pressed.has('KeyP') || pressed.has('Escape')) {
+      this.state = 'paused';
+      return;
+    }
+    if (pressed.has('Space') || pressed.has('MouseClick')) this.cycleColor();
+  }
+
+  _movePrism(dt) {
+    const p = this.prism;
+    const left = this.input.held('ArrowLeft') || this.input.held('KeyA');
+    const right = this.input.held('ArrowRight') || this.input.held('KeyD');
+    if (left) p.x -= CFG.PRISM_SPEED * dt;
+    if (right) p.x += CFG.PRISM_SPEED * dt;
+    if (!left && !right && this.input.mouseX !== null) {
+      const dx = this.input.mouseX - p.x;
+      const step = 1500 * dt;
+      p.x += Math.abs(dx) <= step ? dx : Math.sign(dx) * step;
+    }
+    const half = CFG.PRISM_W / 2;
+    p.x = Math.max(half, Math.min(CFG.VIEW_W - half, p.x));
+    p.trail.push({ x: p.x, a: 0.5 });
+    if (p.trail.length > 10) p.trail.shift();
+  }
+
+  _updateFx(dt) {
+    for (const pt of this.particles) {
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+      pt.vy += 420 * dt;
+      pt.life -= dt;
+    }
+    this.particles = this.particles.filter((p) => p.life > 0);
+    for (const f of this.floaters) {
+      f.y -= 46 * dt;
+      f.life -= dt;
+    }
+    this.floaters = this.floaters.filter((f) => f.life > 0);
+    for (const t of this.toasts) t.life -= dt;
+    this.toasts = this.toasts.filter((t) => t.life > 0);
+    this.meteorT -= dt;
+    if (this.meteorT <= 0) {
+      this.meteors.push({
+        x: this.rng.range(300, CFG.VIEW_W),
+        y: this.rng.range(0, 220),
+        vx: this.rng.range(380, 560),
+        vy: this.rng.range(140, 220),
+        life: 1,
+      });
+      this.meteorT = this.rng.range(3, 7);
+    }
+    for (const m of this.meteors) {
+      m.x += m.vx * dt;
+      m.y += m.vy * dt;
+      m.life -= dt * 0.8;
+    }
+    this.meteors = this.meteors.filter((m) => m.life > 0 && m.x < CFG.VIEW_W + 120);
+    if (this.graceT > 0) this.graceT -= dt;
+    if (this.shakeT > 0) this.shakeT -= dt;
+    if (this.flash > 0) this.flash = Math.max(0, this.flash - dt * 2.4);
+    if (this.hintT > 0) this.hintT -= dt;
+  }
+
+  frame(now) {
+    const dt = Math.min(0.05, Math.max(0, (now - this._last) / 1000 || 0));
+    this._last = now;
+    this.time += dt;
+    if (this.input.anyInput) this.sound.unlock();
+
+    const pressed = this.input.consumePressed();
+    this._handleKeys(pressed);
+
+    if (this.state === 'playing') {
+      if (this.hitStop > 0) {
+        this.hitStop -= 1;
+      } else {
+        this._movePrism(dt);
+        const events = this.world.update(dt, this.prism.x, this.prism.colorIndex);
+        for (const ev of events) {
+          if (ev.type === 'catch') this._resolveCatch(ev);
+          else this._resolveFloor(ev);
+          if (this.state !== 'playing') break;
+        }
+      }
+      this._updateFx(dt);
+    } else if (this.state === 'title' || this.state === 'paused') {
+      this._updateFx(dt);
+    }
+
+    drawAll(this.ctx, this);
+    this._raf = requestAnimationFrame((t) => this.frame(t));
+  }
+
+  run() {
+    // Staged screenshot scenes freeze the game in a built state.
+    const params = new URLSearchParams(window.location.search);
+    const shot = params.get('shot');
+    if (shot) {
+      const seed = Number(params.get('seed') || 7);
+      buildShot(shot, this, seed);
+      drawAll(this.ctx, this);
+      return;
+    }
+    this._raf = requestAnimationFrame((t) => {
+      this._last = t;
+      this.frame(t);
     });
   }
 
-  // Leaving the tab pauses a running game rather than letting shards fall unseen.
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden && screen === SCREEN_PLAY) {
-      screen = SCREEN_PAUSED;
-      announce('Paused.');
-    }
-  });
-
-  if (debug) {
-    window.__prism = {
-      state: world.state,
-      screen: () => screen,
-      best: () => best,
-      muted: () => audio.muted,
-      spawn: (kind, colourIndex, x, y, speed) => world.addShard(kind, colourIndex, x, y, speed),
-      setColour: (index) => { world.state.player.colourIndex = index; },
-      setLives: (n) => { world.state.lives = n; },
-      start: () => startGame(),
-    };
+  stop() {
+    cancelAnimationFrame(this._raf);
+    this.input.destroy();
   }
-
-  announce('Prism Fall. Press Enter or click to start.');
-  requestAnimationFrame(frame);
 }
 
-if (shot) runShot(shot);
-else runGame();
+// Debug handle for play-testing (used by the automated tests only).
+export function boot(canvas) {
+  const game = new Game(canvas);
+  window.__prism = {
+    game,
+    world: game.world,
+    CFG,
+    spawn(kind, color, x, y) {
+      const s = game.world._make(kind, color, x, y, game.wave);
+      s.vy = 0;
+      game.world.shards.push(s);
+      return s;
+    },
+    setShardSpeed(shard, vy) {
+      shard.vy = vy;
+    },
+  };
+  game.run();
+  return game;
+}

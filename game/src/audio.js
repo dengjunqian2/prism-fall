@@ -1,144 +1,133 @@
-// The synthesised sound bank: every sound is made with the Web Audio API,
-// nothing is loaded. Audio starts only after the player's first key press
-// or click, as browsers require. M toggles mute.
+// Synthesised sound bank (Web Audio API, no assets). Audio starts only
+// after the player's first key press or click. M toggles mute.
 
-export function createAudio() {
-  let context = null;
-  let master = null;
-  let padOsc = null;
-  let padOsc2 = null;
-  let padGain = null;
-  let muted = false;
-  let started = false;
+export class SoundBank {
+  constructor() {
+    this.ctx = null;
+    this.master = null;
+    this.muted = false;
+    this.padNodes = null;
+    this.padBase = 110; // pad root frequency, rises slightly with the wave.
+  }
 
-  /** Create the context on the first user gesture; safe to call any time. */
-  function ensure() {
-    if (started) return true;
-    try {
-      const Ctor = window.AudioContext || window.webkitAudioContext;
-      if (!Ctor) return false;
-      context = new Ctor();
-      master = context.createGain();
-      master.gain.value = muted ? 0 : 0.5;
-      master.connect(context.destination);
-      started = true;
-      startPad();
-      return true;
-    } catch {
-      return false;
+  // Call from the first user gesture.
+  unlock() {
+    if (this.ctx) {
+      if (this.ctx.state === 'suspended') this.ctx.resume();
+      return;
     }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    this.ctx = new AC();
+    this.master = this.ctx.createGain();
+    this.master.gain.value = this.muted ? 0 : 0.5;
+    this.master.connect(this.ctx.destination);
   }
 
-  /** A soft background pad: two detuned sines, barely there, whose pitch rises slightly with the wave. */
-  function startPad() {
-    padGain = context.createGain();
-    padGain.gain.value = 0.035;
-    padGain.connect(master);
-    padOsc = context.createOscillator();
-    padOsc.type = 'sine';
-    padOsc.frequency.value = 110;
-    padOsc2 = context.createOscillator();
-    padOsc2.type = 'sine';
-    padOsc2.frequency.value = 110 * 1.5;
-    padOsc.connect(padGain);
-    padOsc2.connect(padGain);
-    padOsc.start();
-    padOsc2.start();
+  setMuted(m) {
+    this.muted = m;
+    if (this.master) this.master.gain.value = m ? 0 : 0.5;
   }
 
-  function setWave(wave) {
-    if (!started || !padOsc) return;
-    const base = 110 * (1 + (wave - 1) * 0.04);
-    padOsc.frequency.setTargetAtTime(base, context.currentTime, 0.4);
-    padOsc2.frequency.setTargetAtTime(base * 1.5, context.currentTime, 0.4);
+  toggleMute() {
+    this.setMuted(!this.muted);
+    return this.muted;
   }
 
-  /** One short tone: a sine or triangle blip with a quick decay. */
-  function tone(freq, dur, type, vol, when = 0, slideTo = null) {
-    if (!started) return;
-    const t0 = context.currentTime + when;
-    const osc = context.createOscillator();
-    const gain = context.createGain();
+  _tone(freq, dur, type, vol, when = 0, slideTo = null) {
+    if (!this.ctx || this.muted) return;
+    const t0 = this.ctx.currentTime + when;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
     osc.type = type;
     osc.frequency.setValueAtTime(freq, t0);
     if (slideTo !== null) osc.frequency.exponentialRampToValueAtTime(slideTo, t0 + dur);
-    gain.gain.setValueAtTime(vol, t0);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-    osc.connect(gain);
-    gain.connect(master);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(vol, t0 + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    osc.connect(g);
+    g.connect(this.master);
     osc.start(t0);
-    osc.stop(t0 + dur + 0.02);
+    osc.stop(t0 + dur + 0.05);
   }
 
-  /** A low thud: a sine dropping fast in pitch. */
-  function thud() {
-    if (!started) return;
-    tone(140, 0.22, 'sine', 0.5, 0, 55);
+  // Catch blip; pitch climbs with the streak.
+  catchBlip(streak) {
+    const f = 520 * Math.pow(1.045, Math.min(streak, 24));
+    this._tone(f, 0.12, 'sine', 0.32);
+    this._tone(f * 2, 0.08, 'triangle', 0.1);
   }
 
-  return {
-    ensure,
-    get muted() {
-      return muted;
-    },
-    toggleMute() {
-      muted = !muted;
-      if (master) master.gain.value = muted ? 0 : 0.5;
-      return muted;
-    },
-    setWave,
-    /** The catch blip, its pitch climbing with the streak. */
-    catch(streak) {
-      const base = 520 * (1 + Math.min(streak, 24) * 0.022);
-      tone(base, 0.12, 'sine', 0.35, 0, base * 1.4);
-    },
-    /** A two-note gold chime. */
-    gold() {
-      tone(1046, 0.16, 'triangle', 0.4);
-      tone(1568, 0.28, 'triangle', 0.35, 0.09);
-    },
-    /** A low buzz for a wrong-colour or void catch. */
-    buzz() {
-      if (!started) return;
-      const t0 = context.currentTime;
-      const osc = context.createOscillator();
-      const gain = context.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(110, t0);
-      osc.frequency.setValueAtTime(82, t0 + 0.18);
-      gain.gain.setValueAtTime(0.3, t0);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.3);
-      osc.connect(gain);
-      gain.connect(master);
-      osc.start(t0);
-      osc.stop(t0 + 0.32);
-    },
-    /** A thud for a missed matching shard. */
-    miss() {
-      thud();
-    },
-    /** A three-note arpeggio on a wave rise. */
-    wave() {
-      tone(523, 0.12, 'triangle', 0.32);
-      tone(659, 0.12, 'triangle', 0.32, 0.08);
-      tone(784, 0.2, 'triangle', 0.32, 0.16);
-    },
-    /** A four-note descent on game over. */
-    over() {
-      tone(392, 0.18, 'triangle', 0.35);
-      tone(330, 0.18, 'triangle', 0.35, 0.16);
-      tone(262, 0.18, 'triangle', 0.35, 0.32);
-      tone(196, 0.34, 'triangle', 0.35, 0.48);
-    },
-    /** A short click on a colour cycle. */
-    cycle() {
-      tone(880, 0.05, 'square', 0.12);
-    },
-    /** A three-note jingle on start. */
-    start() {
-      tone(523, 0.1, 'triangle', 0.3);
-      tone(659, 0.1, 'triangle', 0.3, 0.07);
-      tone(880, 0.18, 'triangle', 0.3, 0.14);
-    },
-  };
+  goldChime() {
+    this._tone(1046, 0.16, 'sine', 0.3);
+    this._tone(1568, 0.28, 'sine', 0.28, 0.09);
+  }
+
+  wrongBuzz() {
+    this._tone(140, 0.28, 'sawtooth', 0.3, 0, 70);
+  }
+
+  missThud() {
+    this._tone(90, 0.22, 'sine', 0.42, 0, 45);
+  }
+
+  waveArpeggio() {
+    [523, 659, 784].forEach((f, i) => this._tone(f, 0.14, 'triangle', 0.25, i * 0.07));
+  }
+
+  gameOver() {
+    [392, 330, 262, 196].forEach((f, i) => this._tone(f, 0.24, 'triangle', 0.26, i * 0.13));
+  }
+
+  cycleClick() {
+    this._tone(880, 0.05, 'square', 0.12);
+  }
+
+  startJingle() {
+    [523, 659, 784, 1046].forEach((f, i) => this._tone(f, 0.12, 'triangle', 0.22, i * 0.06));
+  }
+
+  // Soft background pad: two detuned sines through a lowpass. Its root
+  // rises a semitone every two waves; keep it subtle and muteable.
+  startPad() {
+    if (!this.ctx || this.padNodes) return;
+    const g = this.ctx.createGain();
+    g.gain.value = 0.045;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 700;
+    const o1 = this.ctx.createOscillator();
+    const o2 = this.ctx.createOscillator();
+    o1.type = 'sine';
+    o2.type = 'sine';
+    o1.frequency.value = this.padBase;
+    o2.frequency.value = this.padBase * 1.5;
+    o1.connect(filter);
+    o2.connect(filter);
+    filter.connect(g);
+    g.connect(this.master);
+    o1.start();
+    o2.start();
+    this.padNodes = { o1, o2, g };
+  }
+
+  setWave(wave) {
+    const f = this.padBase * Math.pow(2, Math.floor((wave - 1) / 2) / 12);
+    if (this.padNodes && this.ctx) {
+      this.padNodes.o1.frequency.setTargetAtTime(f, this.ctx.currentTime, 0.4);
+      this.padNodes.o2.frequency.setTargetAtTime(f * 1.5, this.ctx.currentTime, 0.4);
+    }
+  }
+
+  stopPad() {
+    if (!this.padNodes) return;
+    try {
+      this.padNodes.o1.stop();
+      this.padNodes.o2.stop();
+    } catch (e) {
+      /* already stopped */
+    }
+    this.padNodes.g.disconnect();
+    this.padNodes = null;
+  }
 }

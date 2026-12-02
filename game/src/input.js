@@ -1,77 +1,59 @@
-// Keyboard and pointer input. Held keys give a steering direction; one-shot
-// presses (start, restart, pause, mute, cycle) are queued as bit flags and
-// taken once by the loop, so a press between two frames is never lost and
-// never counted twice. The pointer steers the prism toward its x whenever
-// it moves over the canvas; a click is both a confirm (start / restart) and
-// a colour cycle, and the game decides by screen which one applies.
+// Keyboard and mouse state. The game loop consumes "pressed since last
+// frame" keys each frame, so a quick tap is never missed between frames.
 
-export const ACTION_CONFIRM = 1;
-export const ACTION_PAUSE = 2;
-export const ACTION_CYCLE = 4;
-export const ACTION_MUTE = 8;
-export const ACTION_RESTART = 16;
+export class Input {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.down = new Set(); // keys currently held.
+    this.pressed = new Set(); // keys pressed since the last consume.
+    this.mouseX = null; // pointer x in canvas pixels, null until moved.
+    this.mouseY = null;
+    this.mouseDown = false;
+    this.anyInput = false; // true after the first key or click (audio unlock).
+    this._onKeyDown = (e) => {
+      if (['ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
+      if (!e.repeat) this.pressed.add(e.code);
+      this.down.add(e.code);
+      this.anyInput = true;
+    };
+    this._onKeyUp = (e) => this.down.delete(e.code);
+    this._onMove = (e) => {
+      const r = this.canvas.getBoundingClientRect();
+      this.mouseX = ((e.clientX - r.left) / r.width) * this.canvas.width;
+      this.mouseY = ((e.clientY - r.top) / r.height) * this.canvas.height;
+    };
+    this._onDown = (e) => {
+      this._onMove(e);
+      this.mouseDown = true;
+      this.anyInput = true;
+      this.pressed.add('MouseClick');
+    };
+    this._onUp = () => {
+      this.mouseDown = false;
+    };
+    window.addEventListener('keydown', this._onKeyDown);
+    window.addEventListener('keyup', this._onKeyUp);
+    canvas.addEventListener('pointermove', this._onMove);
+    canvas.addEventListener('pointerdown', this._onDown);
+    window.addEventListener('pointerup', this._onUp);
+  }
 
-const LEFT = new Set(['ArrowLeft', 'KeyA']);
-const RIGHT = new Set(['ArrowRight', 'KeyD']);
-const CONFIRM = new Set(['Enter']);
-const CYCLE = new Set(['Space']);
-const PAUSE = new Set(['KeyP', 'Escape']);
-const MUTE = new Set(['KeyM']);
-const RESTART = new Set(['KeyR']);
+  held(code) {
+    return this.down.has(code);
+  }
 
-export function createInput(target) {
-  let left = false;
-  let right = false;
-  let actions = 0;
-  let pointerX = null;
+  // Keys pressed since the last call; clears the set.
+  consumePressed() {
+    const out = new Set(this.pressed);
+    this.pressed.clear();
+    return out;
+  }
 
-  window.addEventListener('keydown', (event) => {
-    if (LEFT.has(event.code)) left = true;
-    else if (RIGHT.has(event.code)) right = true;
-    else if (CONFIRM.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_CONFIRM;
-    } else if (CYCLE.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_CYCLE;
-    } else if (PAUSE.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_PAUSE;
-    } else if (MUTE.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_MUTE;
-    } else if (RESTART.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_RESTART;
-    } else return;
-    event.preventDefault();
-  });
-  window.addEventListener('keyup', (event) => {
-    if (LEFT.has(event.code)) left = false;
-    else if (RIGHT.has(event.code)) right = false;
-  });
-  // A key released while the tab is hidden never sends keyup: let go of everything on blur.
-  window.addEventListener('blur', () => {
-    left = false;
-    right = false;
-  });
-  target.addEventListener('pointermove', (event) => {
-    pointerX = event.clientX;
-  });
-  target.addEventListener('pointerdown', (event) => {
-    pointerX = event.clientX;
-    actions |= ACTION_CONFIRM | ACTION_CYCLE;
-  });
-
-  return {
-    /** -1 for left, 1 for right, 0 for neither or both. */
-    direction() {
-      return (right ? 1 : 0) - (left ? 1 : 0);
-    },
-    /** The pointer's last client x over the canvas, else null. */
-    pointer() {
-      return pointerX;
-    },
-    /** The one-shot presses since the last call, as ACTION_* flags. */
-    takeActions() {
-      const taken = actions;
-      actions = 0;
-      return taken;
-    },
-  };
+  destroy() {
+    window.removeEventListener('keydown', this._onKeyDown);
+    window.removeEventListener('keyup', this._onKeyUp);
+    this.canvas.removeEventListener('pointermove', this._onMove);
+    this.canvas.removeEventListener('pointerdown', this._onDown);
+    window.removeEventListener('pointerup', this._onUp);
+  }
 }
